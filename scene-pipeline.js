@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 
 export {IMAGE_STYLES} from './public/generation-plan.js';
 import {buildScenePlan} from './public/generation-plan.js';
-import {localExperienceEvents,prepareExperience,reconcileExperienceContext,utteranceEmotion} from './public/experience-flow.js';
+import {eventEvidenceText,localExperienceEvents,prepareExperience,reconcileExperienceContext,utteranceEmotion} from './public/experience-flow.js';
 export {mergeObservedExperience} from './public/experience-flow.js';
 export function compileScenePlan(value,env={}){const plan=buildScenePlan(value,env);return {...plan,promptSha256:createHash('sha256').update(plan.prompt).digest('hex'),recordSha256:createHash('sha256').update(JSON.stringify(plan.record)).digest('hex')};}
 
@@ -47,11 +47,15 @@ export const extractionPrompt=`사용자의 실제 답변에서 서로 다른 �
 JSON: {"events":[{"scene":{"value":"한 사건의 장면 설명","evidence":"해당 사건의 사용자 원문"},"activity":{"value":"","evidence":""},"place":{"name":"","type":"park|home|restaurant|hospital|market|street|other|unknown","evidence":""},"time":{"value":"morning|afternoon|evening|night|unknown","evidence":""},"people":[{"name":"","action":"","evidence":""}],"objects":[{"name":"","count":null,"evidence":""}],"topic":{"value":"","evidence":""},"emotion":{"value":"","labels":[],"evidence":""},"cue":{"value":"","status":"provided|none|unknown|declined|not_asked","evidence":""}}]}`;
 
 export function sceneCandidates(draft,session,extracted={}){
- const answers=session.turns.map(t=>t.answer),valid=item=>item&&typeof item.evidence==='string'&&item.evidence.trim().length>=2&&answers.some(a=>a.includes(item.evidence.trim()));
  const local=localExperienceEvents(session);
+ const answers=session.turns.map(t=>eventEvidenceText(t.answer));
+ const valid=item=>item&&typeof item.evidence==='string'&&item.evidence.trim().length>=2&&answers.some(a=>a.includes(item.evidence.trim()));
  const groups=Array.isArray(extracted.events)?extracted.events:extracted.activity||extracted.place?[extracted]:[];
  const candidates=groups.slice(0,8).filter(group=>valid(group.scene)||valid(group.activity)||valid(group.place)).map(group=>{
   const evidence=[...new Set(Object.values(group).flatMap(v=>Array.isArray(v)?v:[v]).filter(valid).map(v=>v.evidence.trim()))];
+  // An extracted event must not borrow a quoted detail from a different local episode.
+  if(local.length>1&&evidence.some(q=>local.some(event=>event.scene.includes(q)))&&
+   !local.some(event=>evidence.every(q=>event.scene.includes(q))))return null;
   const scene=valid(group.scene)?group.scene.evidence.trim().slice(0,1800):evidence.join(' ').slice(0,1800);
   const scoped={...session,turns:session.turns.map(t=>({...t,answer:evidence.filter(q=>t.answer.includes(q)).join(' ')}))};
   const candidate=sceneCandidate({...draft,scene},scoped,group);
@@ -60,7 +64,7 @@ export function sceneCandidates(draft,session,extracted={}){
   const emotion=sourceEmotion(group.emotion,session.turns);if(emotion)candidate.emotion=emotion;
   if(/혼자/.test(evidence.join(' ')))candidate.collectionStatus={people:'provided'};
   return prepareExperience(candidate);
- });
+ }).filter(Boolean);
  // Do not silently drop a clearly detected second background if extraction merged it.
  return candidates.length>=local.length&&candidates.length?candidates.map(candidate=>reconcileExperienceContext(candidate,local)):local.length?local:[prepareExperience(sceneCandidate(draft,session,extracted))];
 }

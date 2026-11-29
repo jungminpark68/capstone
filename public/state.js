@@ -29,10 +29,18 @@ export function conversationTranscript(state){
  if(bundle?.importance?.status&&bundle.importance.status!=='not_asked')turns.push({id:'experience-importance',phase:'importance',eventIds:[bundle.importance.eventId],question:'이 경험은 얼마나 소중한가요?',answer:bundle.importance.status==='provided'?`${bundle.importance.value}점`:'별점은 나중에 매길게요.',status:bundle.importance.status,answeredAt:bundle.importance.answeredAt||null});
  return {schemaVersion:1,turns,futurePlans:state.tomorrowText?.trim()?{phase:'future_plans',question:'앞으로 하실 일이 있으세요?',answer:state.tomorrowText}:null,importance:bundle?.importance||null,note:'질문은 발언 근거가 아니다. 실제 경험·추가 확인·미래 계획·중요도 응답을 구분해 보관한다.'};
 }
+export function diaryPhotos(state,eventId){
+ if(!eventId)return [];
+ const photos=state.photos||[],indices=state.eventPhotoIndices?.[eventId];
+ if(!indices)return state.experienceBundle?.events.length===1?photos.slice():[];
+ return photos.filter((_,i)=>indices.includes(i));
+}
 export function makeEntry(state,id){
  if(!state?.draft?.title?.trim()||!state.draft.body?.trim())throw new Error('일기의 제목과 내용을 확인해 주세요.');
  const image=currentImage(state);
- const entry={id,date:state.date,title:state.draft.title.trim(),body:state.draft.body.trim(),scene:state.draft.scene?.trim()||'',image,imageKind:image?'ai':null,savedAt:new Date().toISOString()};
+ const entry={id,date:state.sceneRecord?.eventDate||state.date,title:state.draft.title.trim(),body:state.draft.body.trim(),scene:state.draft.scene?.trim()||'',image,imageKind:image?'ai':null,savedAt:new Date().toISOString()};
+ const photos=diaryPhotos(state,state.sceneRecord?.id);
+ if(photos.length)entry.photos=photos;
  if(state.imageSkippedForTest)entry.imageGenerationSkippedForTest=true;
  if(state.sceneRecord){const importance=state.experienceBundle?.importance;entry.sceneRecord=validateSceneRecord({...state.sceneRecord,diaryNarrative:state.dayNarrative||state.experienceBundle?.diaryNarrative||state.draft.body,...(importance?.eventId===state.sceneRecord.id?{importanceRating:importance.value,importanceStatus:importance.status}:{})});entry.matching=matchingMetadata(entry.sceneRecord);}
  if(state.experienceBundle){entry.experiences=structuredClone(state.experienceBundle);entry.experiences.diaryNarrative=state.dayNarrative||state.experienceBundle.diaryNarrative||state.draft.body;if(entry.sceneRecord)entry.experiences.events=entry.experiences.events.map(event=>event.id===entry.sceneRecord.id?entry.sceneRecord:event);entry.matchingContext=experienceMatching(entry.experiences);}

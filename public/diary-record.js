@@ -14,7 +14,7 @@ export function validateSceneRecord(value) {
  if (value.dateStatus !== 'unknown' && (value.dateStatus !== 'known' || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date+'T00:00:00Z')) || new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)) throw new Error('경험한 날짜를 선택하거나 날짜가 기억나지 않음을 표시해 주세요.');
  if (!Object.hasOwn(TIME_TYPES,value.timeOfDay)) throw new Error('시간대를 선택해 주세요. 모르면 기억나지 않음을 선택할 수 있어요.');
  const cueStatus=value.memoryCueStatus||(value.memoryCue?.trim()?'provided':'not_asked');
- if(!['provided','none','unknown','declined'].includes(cueStatus))throw new Error('기억 단서를 확인해 주세요. 없음·기억나지 않음·답변 원치 않음도 선택할 수 있어요.');
+ if(!['provided','none','unknown','declined'].includes(cueStatus)&&!(cueStatus==='not_asked'&&value.collectionStatus?.memoryCue==='not_asked'))throw new Error('기억 단서를 확인해 주세요. 없음·기억나지 않음·답변 원치 않음도 선택할 수 있어요.');
  if(cueStatus==='provided'&&!value.memoryCue?.trim())throw new Error('있다고 선택한 기억 단서를 적어주세요.');
  if (!value.place || !Object.hasOwn(PLACE_TYPES,value.place.type)) throw new Error('장소 유형을 선택해 주세요.');
  if (!Array.isArray(value.people) || value.people.length < 1 || value.people.length > 6) throw new Error('이 장면의 주요 인물은 1~6명으로 준비해 주세요.');
@@ -22,7 +22,7 @@ export function validateSceneRecord(value) {
   id:recordText(person?.id,100,'인물 ID'), alias:String.fromCharCode(65+index),
   name:recordText(person?.name,80,'인물 이름·관계'),
   visual:recordText(person?.visual,200,'인물 표현 설정',value.people.length===1),
-  action:recordText(person?.action||'',200,'각 인물이 하는 행동',['unknown','declined','none'].includes(value.collectionStatus?.[`action:${person?.id}`]))
+  action:recordText(person?.action||'',200,'각 인물이 하는 행동',['unknown','declined','none','not_asked'].includes(value.collectionStatus?.[`action:${person?.id}`]))
  }));
  if (new Set(people.map(person=>person.id)).size!==people.length) throw new Error('서로 다른 인물의 ID가 같아요. 인물 ID를 구별해 주세요.');
  if (people.length>1 && new Set(people.map(person=>person.visual)).size!==people.length) throw new Error('인물 표현 설정이 같아요. 누가 누구인지 구별할 설정을 적어주세요.');
@@ -48,7 +48,7 @@ export function validateSceneRecord(value) {
  if(!Array.isArray(unusedEventIds)||unusedEventIds.length>7||unusedEventIds.some(id=>typeof id!=='string'||id.length>100||id===value.id)||new Set(unusedEventIds).size!==unusedEventIds.length)throw new Error('다른 사건 ID를 확인해 주세요.');
  const sourceEvidence=value.sourceEvidence??{quotes:[],answers:[]};
  if(!Array.isArray(sourceEvidence.quotes)||sourceEvidence.quotes.length>80||sourceEvidence.quotes.some(q=>typeof q!=='string'||q.length>2000)||!Array.isArray(sourceEvidence.answers??[])||(sourceEvidence.answers??[]).length>40||(sourceEvidence.answers??[]).some(a=>!a||typeof a.field!=='string'||a.field.length>150||typeof a.quote!=='string'||a.quote.length>1000||!statuses.includes(a.status)))throw new Error('대화 근거 형식을 확인해 주세요.');
- const record={schemaVersion:RECORD_VERSION,id:recordText(value.id,100,'사건 ID'),title:recordText(value.title,120,'장면 제목'),activity:recordText(value.activity||'',200,'그림의 메인이 되는 활동',['unknown','declined'].includes(collectionStatus.activity)),eventDate:value.dateStatus==='known'?date:null,dateStatus:value.dateStatus,timeOfDay:value.timeOfDay,
+ const record={schemaVersion:RECORD_VERSION,id:recordText(value.id,100,'사건 ID'),title:recordText(value.title,120,'장면 제목'),activity:recordText(value.activity||'',200,'그림의 메인이 되는 활동',['unknown','declined','not_asked'].includes(collectionStatus.activity)),eventDate:value.dateStatus==='known'?date:null,dateStatus:value.dateStatus,timeOfDay:value.timeOfDay,
   place:{id:recordText(value.place.id||'',100,'장소 ID',true)||null,name:recordText(value.place.name||'',160,'장소 이름',true)||null,type:value.place.type},people,objects,
   scene:recordText(value.scene,1800,'실제로 경험한 장면'),memoryCue:recordText(cueStatus==='provided'?value.memoryCue:'',300,'직접 말한 기억 단서',true),memoryCueStatus:cueStatus,
   diaryNarrative:recordText(value.diaryNarrative||'',8000,'전체 일기 이야기',true),supportingContext:supportingContext.map(text=>text.trim()),supportingContextStatus:supportingContext.length?'provided':value.supportingContextStatus==='none'?'none':'not_collected',focusFactIds,

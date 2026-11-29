@@ -154,3 +154,10 @@ body:not(.developer-mode) [data-developer-tool]{display:none!important}
 #reviewOverview>.paper{margin-bottom:26px}#resultOptions>button{margin-top:14px}
 .events-export button{max-width:100%}
 @media(max-width:680px){.test-completion>button{width:100%}}
+
+#eventPhotoChoices,.saved-photos{display:flex;flex-wrap:wrap;gap:1rem}
+#eventPhotoChoices label{display:inline-flex;align-items:center;gap:.45rem;cursor:pointer}
+#eventPhotoChoices img{width:4.5rem;height:4.5rem;object-fit:cover;border-radius:.5rem}
+.saved-photos h2{width:100%}
+.saved-photos img{display:block;max-width:100%;max-height:32rem;object-fit:contain;border-radius:.6rem}
+#loadSamples{margin-bottom:1rem}

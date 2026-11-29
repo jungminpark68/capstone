@@ -69,6 +69,7 @@ export function renderDiaryDetail(container,entry){
  const layout=diaryNode('div','diary-layout');
  const paper=diaryNode('article','diary-sheet');
  paper.append(diaryNode('p','paper-date',`${readableDate(entry.date)} · 나의 일기`));
+ if(entry.sample)paper.append(diaryNode('span','diary-event-tag','샘플 그림일기'));
  if(model.selectedId)paper.append(diaryNode('span','diary-event-tag',model.image?'그림으로 남긴 한 가지 이야기':'일기로 남긴 한 가지 이야기'));
  const title=diaryNode('h1','',entry.title);title.id='detailTitle';title.tabIndex=-1;paper.append(title);
  if(model.image){
@@ -76,6 +77,12 @@ export function renderDiaryDetail(container,entry){
   figure.append(image,diaryNode('figcaption','','AI로 그린 그림 · 실제 사진이 아니에요.'));paper.append(figure);
  }
  paper.append(diaryNode('p','diary-body',entry.body));
+ const photos=diaryList(entry.photos).map(diaryImageSource).filter(Boolean);
+ if(photos.length){
+  const section=diaryNode('section','saved-photos');section.append(diaryNode('h2','','그날 사진'));
+  for(const [i,src] of photos.entries()){const img=diaryNode('img');img.src=src;img.alt=`이 이야기에 첨부한 사진 ${i+1}`;img.loading='lazy';section.append(img);}
+  paper.append(section);
+ }
  const importance=diaryNode('section','diary-saved-rating');
  importance.setAttribute('aria-label','선택한 경험의 중요도');
  importance.append(diaryNode('h2','','이 경험의 소중함'));

@@ -12,8 +12,8 @@ export function validateSession(input) {
  if(events.some(e=>!date||e.date!==date))throw new Error('기록 날짜와 일정 날짜가 달라요.');
  return {turns:input.turns,photos,date,todayEvents:events};
 }
-export function localDraft(turns) {
- const answers=experienceTurns(turns).map(t=>t.answer.trim()).filter(a=>a&&!/^(?:쉬고 싶|그만|여기까지|모르겠|기억이? 안)/.test(a));
+export function localDraft(turns,date) {
+ const answers=experienceTurns(turns,date).map(t=>t.answer.trim()).filter(a=>a&&!/^(?:쉬고 싶|그만|여기까지|모르겠|기억이? 안)/.test(a));
  if(!answers.length)throw new Error('한 가지 이야기라도 들려주세요.');
  return {title:'오늘의 소중한 기억',body:answers.join('\n'),scene:answers.join(' ').slice(0,3000),mode:'local'};
 }

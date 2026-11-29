@@ -3,8 +3,16 @@ let connection;
 function database(){
  if(!connection)connection=new Promise((resolve,reject)=>{
   if(!globalThis.indexedDB){reject(new Error('이 브라우저에서 저장 기능을 사용할 수 없어요.'));return;}
-  const request=indexedDB.open(DB_NAME,2);
-  request.onupgradeneeded=()=>{const db=request.result;for(const name of ['entries','drafts','meta','events'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'id'});};
+  const request=indexedDB.open(DB_NAME,3);
+  request.onupgradeneeded=()=>{
+   const db=request.result;
+   for(const name of ['entries','drafts','meta','events'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'id'});
+   if(!db.objectStoreNames.contains('entrySummaries')){
+    const summaries=db.createObjectStore('entrySummaries',{keyPath:'id'});
+    const cursor=request.transaction.objectStore('entries').openCursor();
+    cursor.onsuccess=()=>{const item=cursor.result;if(item){summaries.put(entrySummary(item.value));item.continue();}};
+   }
+  };
   request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();connection=null;};resolve(db);};
   request.onerror=()=>{connection=null;reject(request.error);};
   request.onblocked=()=>{connection=null;reject(new Error('다른 창을 닫고 다시 시도해 주세요.'));};
@@ -17,9 +25,36 @@ async function transact(store,mode,action){
 export const getDraft=()=>transact('drafts','readonly',s=>s.get('working'));
 export const putDraft=data=>transact('drafts','readwrite',s=>s.put({...data,id:'working'}));
 export const removeDraft=()=>transact('drafts','readwrite',s=>s.delete('working'));
-export const putEntry=data=>transact('entries','readwrite',s=>s.put(data));
-export const removeEntry=id=>transact('entries','readwrite',s=>s.delete(id));
-export async function listEntries(){await migrateLegacy();const items=await transact('entries','readonly',s=>s.getAll());return items.sort((a,b)=>b.date.localeCompare(a.date)||(b.savedAt||'').localeCompare(a.savedAt||''));}
+function entrySummary(entry){
+ return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
+}
+export const getEntry=id=>transact('entries','readonly',store=>store.get(id));
+async function writeEntries(change){
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['entries','entrySummaries','meta'],'readwrite');
+  change(tx.objectStore('entries'),tx.objectStore('entrySummaries'),tx.objectStore('meta'));
+  tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('일기를 저장하지 못했어요.'));
+ });
+}
+export const putEntry=entry=>writeEntries((entries,summaries)=>{entries.put(entry);summaries.put(entrySummary(entry));});
+export const removeEntry=id=>writeEntries((entries,summaries)=>{entries.delete(id);summaries.delete(id);});
+export const samplesInstalled=()=>transact('meta','readonly',store=>store.get('diary-samples-v1'));
+export async function installSampleEntries(samples){
+ await writeEntries((entries,summaries,meta)=>{
+  const previous=meta.get('diary-samples-v1');
+  previous.onsuccess=()=>{
+   if(previous.result)return;
+   for(const sample of samples){entries.add(sample);summaries.add(entrySummary(sample));}
+   meta.put({id:'diary-samples-v1',installed:true});
+  };
+ });
+}
+export async function listEntries(){
+ await migrateLegacy();
+ const items=await transact('entrySummaries','readonly',store=>store.getAll());
+ return items.sort((a,b)=>b.date.localeCompare(a.date)||b.savedAt.localeCompare(a.savedAt));
+}
 export async function migrateLegacy(){
  if(await transact('meta','readonly',s=>s.get('legacy-v2')))return;
  let legacy;try{legacy=JSON.parse(localStorage.getItem('memory-diary-v2')||'[]');}catch{return;}
@@ -45,8 +80,8 @@ export async function updateEvent(id,changes,{requireExisting=false}={}){
 }
 export async function resetAppData(){
  const db=await database();await new Promise((resolve,reject)=>{
-  const tx=db.transaction(['entries','drafts','events','meta'],'readwrite');
-  for(const name of ['entries','drafts','events','meta'])tx.objectStore(name).clear();
+  const tx=db.transaction(['entries','entrySummaries','drafts','events','meta'],'readwrite');
+  for(const name of ['entries','entrySummaries','drafts','events','meta'])tx.objectStore(name).clear();
   // Do not resurrect cleared records from a legacy localStorage copy.
   tx.objectStore('meta').put({id:'legacy-v2',done:true});
   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('기록을 초기화하지 못했어요.'));

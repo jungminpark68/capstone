@@ -1,3 +1,4 @@
+import {localDate} from './state.js';
 import {PLACE_TYPES,TIME_TYPES,validateSceneRecord} from './diary-record.js';
 
 export function mountSceneForm(container,candidate,onChange=()=>{}){
@@ -8,7 +9,7 @@ export function mountSceneForm(container,candidate,onChange=()=>{}){
  const activity=field(container,'이번 그림에서 메인으로 남길 일은 무엇인가요?',record.activity,'activity');activity.maxLength=200;
  const topic=field(container,'이 이야기의 소재·주제',record.topic,'topic'),emotion=field(container,'그때의 기분 (말씀하신 표현)',record.emotion?.text,'emotion');
  const mainHint=node('p','여러 일을 이야기하셨더라도 그림은 선택한 메인 장면을 중심으로 그려요. 나머지 이야기는 일기에 남아요.');mainHint.className='helper';container.append(mainHint);
- const date=field(container,'경험한 날짜 (모르면 비우기)',record.eventDate,'eventDate');date.type='date';
+ const date=field(container,'경험한 날짜 (모르면 비우기)',record.eventDate,'eventDate');date.type='date';date.max=localDate();
  const time=field(container,'시간대',record.timeOfDay,'timeOfDay',TIME_TYPES);
  const place=field(container,'장소 유형',record.place.type,'placeType',PLACE_TYPES),placeName=field(container,'장소 이름 (모르면 비우기)',record.place.name,'placeName');
  const people=node('div');container.append(people);
@@ -39,6 +40,8 @@ export function mountSceneForm(container,candidate,onChange=()=>{}){
   if(key==='placeName'||key==='placeType')s.place=place.value==='unknown'?'unknown':'provided';
   if(key==='personName')s.people='provided';
   if(key==='personAction')s['action:'+event.target.dataset.personId]=event.target.value.trim()?'provided':'unknown';
+  if(key==='memoryCueStatus')s.memoryCue=cueStatus.value;
+  if(key==='memoryCue'&&cue.value.trim()){cueStatus.value='provided';s.memoryCue='provided';}
   if(key==='objects')s.objects=event.target.value.trim()?'provided':'none';
   changed();
  };

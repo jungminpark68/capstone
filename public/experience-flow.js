@@ -3,7 +3,6 @@ import {PLACE_TYPES} from './diary-record.js';
 import {experienceTurns} from './calendar.js';
 
 export const FLOW_STATUSES=['provided','none','unknown','declined','not_asked'];
-export const EMOTION_LABELS={happy:'즐거움',calm:'편안함',sad:'슬픔',worried:'걱정',angry:'화남',tired:'피곤함',other:'다른 감정'};
 const flowId=prefix=>`${prefix}-${globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const flowText=(value,max=200)=>typeof value==='string'?value.trim().slice(0,max):'';
 const flowClone=value=>JSON.parse(JSON.stringify(value));
@@ -22,19 +21,32 @@ export function utteranceEmotion(answer,{question=''}={}){
  const refusal=flowRefusal(text);
  if(direct&&refusal)return {text:'',labels:[],status:refusal==='none'?'unknown':refusal};
  const quoted=direct?text:text.split(/(?<=[.!?。])\s*|\n/).filter(explicit).join(' ');
- if(!quoted)return null;
+ if(!quoted||flowRefusal(quoted))return null;
  // Preserve negation/ambivalence in the original words; don't turn it into a positive label.
  const labels=/않|아니|안\s|없|모르|글쎄|아마|것\s*같/.test(quoted)?[]:flowEmotion(quoted);
  return {text:quoted,labels,status:'provided'};
 }
 function flowRefusal(answer){
- if(/^(?:잘\s*)?(?:모르|기억(?:이|나지|은)?\s*(?:안|않)|생각(?:이)?\s*안)/.test(answer))return 'unknown';
- if(/넘어|건너|말하고\s*싶지|답하.*싫|그만|지금.*불편|이(?:야기|질문).*불편/.test(answer))return 'declined';
+ if(/(?:잘\s*)?모르(?:겠|겠어|는데|네요)|(?:^|\s)(?:기억(?:이|은)?|생각이?)\s*(?:안\s*(?:나|나요)|나지\s*않)|^몰라/.test(answer))return 'unknown';
+ if(/넘어(?:가|갈|가고)|건너(?:뛰|뛸)|(?:말|이야기|대답|답변|답)하(?:고\s*싶지|기\s*싫)|그만|지금.*불편|이(?:야기|질문).*불편/.test(answer))return 'declined';
  if(/^아니요[.!。]?$/.test(answer)||answer.length<80&&/없어요|없었어요|없습니다|딱히.*없|특별.*없/.test(answer)&&!flowActivity(answer))return 'none';
  return null;
 }
+const flowActivities=[
+  [/김밥.{0,9}(?:만들|만든|말았)/,'김밥 만들기'],[/퍼즐.{0,12}(?:맞추|맞췄|맞춘)/,'퍼즐 맞추기'],
+  [/생일.{0,8}축하/,'생일 축하'],[/체조(?:를?\s*(?:했|한|하)|\s*동작)/,'체조'],
+  [/자전거(?:를|로|에)?\s*(?:(?:처음|혼자|직접|함께)\s*)*(?:탔|타[고는기면]|탄)/,'자전거 타기'],
+  [/수영(?:을?\s*(?:배|했|한|하|연습))|물에\s*(?:뜨|떠)/,'수영'],
+  [/산책(?:을?\s*(?:했|한|하|중)|길)|(?:길을|공원에서)\s*걸었/,'산책하기'],
+  [/진료|검진|진찰/,'진료받기'],[/장(?:을)?\s*(?:봤|보았)|장보기/,'장보기'],
+  [/밥을?\s*먹|식사|먹었|먹고|먹은/,'식사하기'],[/이야기(?:했|한|를\s*나)|대화(?:했|를\s*나)/,'대화하기'],
+  [/자전거(?:를|만)?\s*(?:봤|보았|구경)/,'자전거 보기'],[/차를\s*마|커피를\s*마/,'차 마시기']
+ ];
 function flowActivity(text){
- for(const [pattern,name] of [[/수영|물에\s*뜨|물에\s*떠/,'수영'],[/자전거/,'자전거 타기'],[/산책/,'산책하기'],[/진료|검진|진찰/,'진료받기'],[/장(?:을|을\s*)?\s*봤|장보기/,'장보기'],[/밥|식사|먹었/,'식사하기']])if(pattern.test(text))return name;
+ for(const clause of text.split(/[.!?。,\n]|(?:지만|는데)\s*/)){
+  if(/(?:안|못)\s*(?:탔|타|갔|했|먹|받|배)|(?:하|타|먹|받|가|배우|하지|타지)지?\s*않/.test(clause))continue;
+  for(const [pattern,name] of flowActivities)if(pattern.test(clause))return name;
+ }
  return '';
 }
 
@@ -42,6 +54,11 @@ function flowEventScore(text,event){
  let score=0;
  if(event.place?.name&&text.includes(event.place.name))score+=5;
  const activity=flowActivity(text);if(activity&&activity===event.activity)score+=4;
+ const time=flowTime(text);if(time!=='unknown'&&time===event.timeOfDay)score+=3;
+ for(const word of text.match(/[가-힣]{2,}/g)||[]){
+  const stem=word.replace(/(?:에서|이랑|하고|에게|와|과|을|를|에|가|이)$/,'');
+  if(stem.length>=2&&!/^(?:그림|이야기|남기|싶어|일기|오늘)/.test(stem)&&event.scene?.includes(stem))score++;
+ }
  for(const person of event.people||[])if(person.name!=='나'&&text.includes(person.name))score+=2;
  return score;
 }
@@ -49,13 +66,22 @@ function flowUniqueEvent(text,events){
  const ranked=events.map(event=>({event,score:flowEventScore(text,event)})).sort((a,b)=>b.score-a.score);
  return ranked[0]?.score>0&&ranked[0].score!==(ranked[1]?.score||0)?ranked[0].event:null;
 }
+// Keep an instruction about which memory to select out of the memory itself.
+const choiceWords=/남기고\s*싶|남기기로|남기려고|남길래|남겨\s*주|남기지\s*마|그리지\s*마|그려\s*주|그림일기로\s*(?:만들|할래)|(?:이야기|사건|장면)(?:을|를|으로|로)\s*선택/;
+function storyClauses(text){
+ return text.split(/(?<=[.!?。])\s*|(?<=요)\s+|\n+|,\s*(?=(?:그리고\s*)?(?:이|그|저|그리고)\s*(?:일|이야기|장면))/).map(part=>part.trim()).filter(Boolean);
+}
+export function eventEvidenceText(text){
+ return storyClauses(text).filter(clause=>!choiceWords.test(clause)).join(' ');
+}
 export function preferredExperience(events,turns){
  for(const [index,turn] of [...turns.entries()].reverse()){
-  const text=turn.answer||'';
-  if(/그리지\s*마|남기지\s*마|다른\s*(?:이야기|사건|장면)(?:로|으로)\s*(?:바꿀|바꾸|할래)/.test(text))return null;
-  if(!/남기고\s*싶|남길래|남겨\s*주|그려\s*주|그림일기로\s*(?:만들|할래)|(?:이야기|사건|장면)(?:을|를|으로|로)\s*선택/.test(text))continue;
-  if(/남기고\s*싶지|남기기\s*싫|둘\s*다|모두/.test(text))return null;
-  const event=flowUniqueEvent(text,events);return event?{eventId:event.id,question:turn.question,answer:text,turnIndex:index}:null;
+  for(const clause of storyClauses(turn.answer||'').reverse()){
+   if(!choiceWords.test(clause))continue;
+   if(/싶지|남기지\s*마|그리지\s*마|둘\s*다|모두|처음에는.*(?:려고|려다)/.test(clause))return null;
+   const event=flowUniqueEvent(clause,events);
+   return event?{eventId:event.id,question:turn.question,answer:clause,turnIndex:index}:null;
+  }
  }
  return null;
 }
@@ -79,14 +105,17 @@ export function experienceQuestionField(question,record){
 function flowPersonActions(text,people){
  const result=new Map();
  // A named subject is required: accompanying someone does not prove who rode.
- const subjects=[...text.matchAll(/(?:^|[\s.!?。])(?:(나|저)(?:는|가|도)|제가|나는|내가|저는|(손녀|손자|며느리|사위|남편|아내|친구|딸|아들|의사\s*선생님)(?:은|는|이|가|도))\s*/g)];
- for(const [index,subject] of subjects.entries()){
-  const name=subject[2]||'나';if(!people.some(person=>person.name===name))continue;
-  const action=text.slice(subject.index+subject[0].length,subjects[index+1]?.index??text.length).split(/[.!?。\n]/)[0].trim();
-  if(/그림일기|그림으로|남기고\s*싶|남길래|남겨\s*주|그려\s*주|(?:이야기|사건|장면)(?:을|를|으로|로)\s*선택/.test(action))continue;
-  if(!/수영|연습|배웠|배우|손을?\s*잡|탔|타고|타는|탄\s|타면서|걸었|걷|산책|앉|응원|손뼉|박수|먹었|먹고|마셨|마시|진료|검진|읽었|읽고|뛰|달렸|놀았|놀고|이야기했|대화했|요리|만들었|장보기/.test(action))continue;
-  if(/않|못했|안\s*(?:탔|타|먹|갔|했)/.test(action))continue;
-  result.set(name,flowText(action,200));
+ const kin=flowKinPattern.source;
+ const subjects=new RegExp('(?:^|[\\s,.!?。])((?:(?:'+kin+')(?:와|과)\\s*)?(?:'+kin+')(?:은|는|이|가|도)|나는|내가|저는|제가|나도|저도)\\s*','g');
+ for(const sentence of storyClauses(text)){
+  if(choiceWords.test(sentence))continue;
+  const matches=[...sentence.matchAll(subjects)];
+  for(const [i,subject] of matches.entries()){
+   const action=sentence.slice(subject.index+subject[0].length,matches[i+1]?.index).replace(/[.,!?。\s]+$/,'').trim();
+   if(!action||!/(?:했|해줬|탔|타고|타는|탄\s|갔|었|았|웠|렸|줬|췄|쳤|껐|찾고|펴고|듣고|잡|앉|보며|말해|응원|걷|걸|손뼉|끼워|끼웠|굴리|먹고|마시|나눴|떠\s*있)/.test(action))continue;
+   const names=subject[1].match(flowKinPattern)||['나'];
+   for(const name of names)if(people.some(person=>person.name===name))result.set(name,flowText(action,200));
+  }
  }
  return result;
 }
@@ -96,6 +125,15 @@ function flowPersonActions(text,people){
 export function supplementExperience(value,answer,{question=''}={}){
  const r=prepareExperience(value),text=flowText(answer,2000),s=r.collectionStatus;
  const fillable=field=>s[field]==='not_asked';
+ const field=experienceQuestionField(question,r),refusal=flowRefusal(text);
+ if(field&&refusal&&!/[.!?。]\s*\S/.test(text)){
+  const status=refusal==='none'&&field==='people'?'provided':refusal;
+  s[field]=status;
+  if(field==='emotion')r.emotion={text:'',labels:[],status};
+  if(field==='memoryCue'){r.memoryCue='';r.memoryCueStatus=status;}
+  if(!r.sourceEvidence.quotes.includes(text))r.sourceEvidence.quotes.push(text);
+  return r;
+ }
  const names=[...new Set(text.match(flowKinPattern)||[])];
  for(const name of names)if(!r.people.some(person=>person.name===name)&&r.people.length<6&&!['none','unknown','declined'].includes(s.people)){
   const index=r.people.length,person={id:flowId('person'),alias:String.fromCharCode(65+index),name,action:'',visual:`${['파란색','노란색','초록색','보라색','주황색','분홍색'][index]} 상의 (그림 구별용 설정)`};
@@ -118,7 +156,6 @@ export function supplementExperience(value,answer,{question=''}={}){
  const cue=text.split(/(?<=[.!?。])\s*/).find(part=>/처음|가장\s*기억|특히\s*기억|인상\s*깊/.test(part)&&!flowRefusal(part));
  if(fillable('memoryCue')&&cue){r.memoryCue=flowText(cue,300);r.memoryCueStatus='provided';s.memoryCue='provided';}
  if(fillable('topic')&&r.activity){r.topic=r.activity;r.topicSource='derived_from_activity';s.topic='provided';}
- const field=experienceQuestionField(question,r),refusal=flowRefusal(text);
  if(field&&fillable(field)&&text&&!/^(?:네|예|맞아요|그래요)[.!。]?$/.test(text)){
   if(refusal){
    const status=refusal==='none'&&!['objects','people','memoryCue'].includes(field)?'unknown':refusal;
@@ -148,13 +185,20 @@ export function prepareExperience(value){
 }
 
 export function localExperienceEvents(session){
- const turns=experienceTurns(session.turns||[]),events=[];let focusedId=null;
+ const turns=experienceTurns(session.turns||[],session.date),events=[];let focusedId=null;
  for(const [turnIndex,turn] of turns.entries()){
-  const text=turn.answer.trim();if(!text)continue;
+  const clauses=storyClauses(turn.answer);
+  const memories=clauses.filter(clause=>!choiceWords.test(clause));
+  // A single direct description can itself be the only stated memory.
+  const text=memories.length?memories.join(' '):events.length?'':clauses.join(' ').replace(/(?:일|이야기|장면)(?:을|를)?\s*(?:그림일기로\s*)?(?:남기|남길|그려).*$/,'').trim();
+  if(!text){if(clauses.some(c=>choiceWords.test(c)))focusedId=preferredExperience(events,[turn])?.eventId||null;continue;}
   const marks=[...text.matchAll(flowPlacePattern)],pieces=[];
   let start=0;
   for(let i=1;i<marks.length;i++){
-   if(marks[i][0]===marks[i-1][0])continue;
+   if(marks[i][0]===marks[i-1][0]){
+    const betweenVisits=text.slice(marks[i-1].index+marks[i-1][0].length,marks[i].index);
+    if(!/다시|오전|오후|아침|점심|저녁|밤/.test(betweenVisits))continue;
+   }
    const previousEnd=marks[i-1].index+marks[i-1][0].length;
    const between=text.slice(previousEnd,marks[i].index);
    // Keep "오후에는 손녀와" with the park, rather than the preceding hospital.
@@ -190,7 +234,7 @@ export function localExperienceEvents(session){
    updated.sourceEvidence.turnIndices=[...new Set([...(updated.sourceEvidence.turnIndices||[]),turnIndex])];
    events[index]=updated;touched.add(updated.id);withinTurnId=updated.id;
   }
-  focusedId=touched.size===1?[...touched][0]:null;
+  focusedId=preferredExperience(events,[turn])?.eventId||(touched.size===1?[...touched][0]:null);
  }
  return events.slice(0,8);
 }
@@ -207,7 +251,7 @@ export function applyCollectionAnswer(value,field,answer){
  if(!text)throw new Error('짧게 말씀해 주시거나 기억나지 않음을 선택해 주세요.');
  if(!Object.hasOwn(r.collectionStatus,field))throw new Error('확인할 항목이 올바르지 않아요.');
  const asked=collectionQuestion(r);
- const alone=field==='people'&&/혼자|저만|나만/.test(text)&&!/혼자.{0,8}(?:아니|않|말고)/.test(text);
+ const alone=field==='people'&&!flowRefusal(text)&&/혼자|저만|나만/.test(text)&&!/혼자.{0,8}(?:아니|않|말고)/.test(text);
  const refusal=alone?'none':flowRefusal(text),status=refusal==='none'&&field==='people'?'provided':refusal==='none'&&field==='activity'?'unknown':refusal||'provided';
  r.collectionStatus[field]=status;
  r.sourceEvidence.answers.push({field,question:asked?.field===field?asked.question:'선택한 경험의 추가 정보 확인',quote:text,status,answeredAt:new Date().toISOString()});
@@ -226,10 +270,12 @@ export function applyCollectionAnswer(value,field,answer){
    }
   }
   if(field==='objects')r.objects=text.split(/[,、]|그리고|이랑|하고|(?:와|과)\s/).map((name,index)=>({id:`object-${index+1}`,name:flowText(name,80),count:null})).filter(o=>o.name).slice(0,6);
-  if(field.startsWith('action:')){const person=r.people.find(p=>p.id===field.slice(7));if(!person)throw new Error('이 장면의 인물이 아니에요.');person.action=flowText(flowPersonActions(text,r.people).get(person.name)||text,200);}
+  if(field.startsWith('action:')){const person=r.people.find(p=>p.id===field.slice(7));if(!person)throw new Error('이 장면의 인물이 아니에요.');const actions=flowPersonActions(text,r.people);
+   person.action=flowText(actions.get(person.name)||(actions.size?'':text),200);
+   if(!person.action)r.collectionStatus[field]='unknown';}
  }
  r.confirmed=false;
- return supplementExperience(r,text);
+ return status==='provided'?supplementExperience(r,text):r;
 }
 
 export function createExperienceBundle(events,diaryNarrative,{turns=[]}={}){

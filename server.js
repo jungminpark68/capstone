@@ -12,7 +12,7 @@ import {prepareExperience,collectionQuestion,applyCollectionAnswer,selectedDiary
 import {verificationModel,validateVerificationInput,verificationPayload,verificationResponse} from './verification.js';
 import {validateSceneRecord,sceneGenerationPrompt,sceneFacts} from './public/diary-record.js';
 import {compileScenePlan,sceneCandidate,sceneCandidates,enrichCollectionAnswer,mergeObservedExperience,extractionPrompt,singleSceneExtractionPrompt,IMAGE_STYLES} from './scene-pipeline.js';
-const files={'/diary-export.js':['public/diary-export.js','text/javascript'],'/':['public/index.html','text/html'],'/app.js':['public/app.js','text/javascript'],'/conversation.js':['public/conversation.js','text/javascript'],'/storage.js':['public/storage.js','text/javascript'],'/state.js':['public/state.js','text/javascript'],'/calendar.js':['public/calendar.js','text/javascript'],'/style.css':['public/style.css','text/css'],'/demo.html':['demo.html','text/html'],
+const files={'/sample-diaries.js':['public/sample-diaries.js','text/javascript'],...Object.fromEntries(Array.from({length:10},(_,i)=>{const path='/samples/'+String(i+1).padStart(2,'0')+'.jpg';return [path,['public'+path,'image/jpeg']];})),'/diary-export.js':['public/diary-export.js','text/javascript'],'/':['public/index.html','text/html'],'/app.js':['public/app.js','text/javascript'],'/conversation.js':['public/conversation.js','text/javascript'],'/storage.js':['public/storage.js','text/javascript'],'/state.js':['public/state.js','text/javascript'],'/calendar.js':['public/calendar.js','text/javascript'],'/style.css':['public/style.css','text/css'],'/demo.html':['demo.html','text/html'],
  '/verification':['public/verification-lab.html','text/html'],'/verification/':['public/verification-lab.html','text/html'],'/verification-lab':['public/verification-lab.html','text/html'],'/verification.html':['public/verification.html','text/html'],
  '/verification-lab.css':['public/verification-lab.css','text/css'],'/verification-lab.js':['public/verification-lab.js','text/javascript'],'/diary-record.js':['public/diary-record.js','text/javascript'],'/generation-plan.js':['public/generation-plan.js','text/javascript'],'/scene-form.js':['public/scene-form.js','text/javascript'],'/lab-samples.js':['public/lab-samples.js','text/javascript'],
  '/verification.css':['public/verification.css','text/css'],'/verification-ui.js':['public/verification-ui.js','text/javascript'],'/verification-core.js':['public/verification-core.js','text/javascript'],'/verification-samples.js':['public/verification-samples.js','text/javascript'],
@@ -34,7 +34,7 @@ export function createApp({env=process.env,fetcher=fetch}={}) {
     if(req.url==='/api/diary-events-export')return send(200,handoff);
     if(req.url==='/api/scene-draft'){
      let extracted={},notice='';
-     const actualSession={...session,turns:experienceTurns(session.turns)};
+     const actualSession={...session,turns:experienceTurns(session.turns,session.date)};
      if(ai)try{extracted=await chat(extractionPrompt,{...actualSession,draft});}catch{notice='장면 정보를 자동으로 정리하지 못했어요. 직접 확인해서 채울 수 있어요.';}
      const candidates=sceneCandidates(draft,actualSession,extracted);return send(200,{candidate:candidates[0],candidates,notice,confirmed:false});
     }
@@ -89,7 +89,7 @@ export function createApp({env=process.env,fetcher=fetch}={}) {
     if(req.url==='/api/question'){
      const guarded=conversationGuard(session);if(guarded)return send(200,{...guarded,mode:'local'});
      if(!session.turns.length)return send(200,{...localReply(session),mode:'local'});
-     const actualSession={...session,turns:experienceTurns(session.turns)},local=localReply(actualSession);
+     const actualSession={...session,turns:experienceTurns(session.turns,session.date)},local=localReply(actualSession);
      if(!ai||local.selectionReady)return send(200,{...local,mode:'local'});
      const result=await chat(questionPrompt,session);
      if(typeof result.question!=='string'||!result.question.trim()||result.question.length>500||typeof result.ready!=='boolean')throw new Error('AI 질문 형식이 올바르지 않아요. 다시 시도해 주세요.');
@@ -97,8 +97,8 @@ export function createApp({env=process.env,fetcher=fetch}={}) {
      return send(200,{question:filtered.question,ready:filtered.ready&&session.turns.some(t=>t.answer.trim()),rest:filtered.rest===true,mode:filtered.filteredQuestionReason?'local':'ai',...(filtered.filteredQuestionReason?{filteredQuestionReason:filtered.filteredQuestionReason}:{})});
     }
     if(req.url==='/api/draft'){
-     session.turns=experienceTurns(session.turns);
-     try{return send(200,{...localDraft(session.turns),textSource:'user_utterances'});}catch(e){return send(400,{error:e.message});}
+     session.turns=experienceTurns(session.turns,session.date);
+     try{return send(200,{...localDraft(session.turns,session.date),textSource:'user_utterances'});}catch(e){return send(400,{error:e.message});}
     }
     if(!ai)return send(503,{error:'AI 그림 생성에는 .env 파일의 DIARY_API_KEY 설정이 필요해요. 글 초안은 유지돼요.'});
     const result=await api('/images/generations',{model:imageModel(env),prompt:imagePrompt(draft),size:'1024x1024',quality:'low',output_format:'jpeg'},120000);

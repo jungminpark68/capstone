@@ -257,19 +257,29 @@ export function temporalParts(text){
  const starts=[...new Set([0,...[...text.matchAll(dateWords())].map(m=>m.index),text.length])].sort((a,b)=>a-b);
  return starts.slice(0,-1).flatMap((start,i)=>text.slice(start,starts[i+1]).split(/(?<=[.!?。\n])\s*|\s*(?:그리고|하지만|그런데)\s*/)).filter(Boolean);
 }
-function futureReference(text){return [...text.matchAll(dateWords())].some(m=>m[0]!=='오늘')||/예정|할\s*거|갈\s*거/.test(text);}
-function temporalLabels(text){
+function futureReference(text,base){
+ const word=text.match(dateWords())?.[0];
+ if(/내일|모레|모래|글피|다음|일\s*(?:후|뒤)/.test(word||'')||/예정|(?:할|갈|볼|만날)\s*거|가야\s*해|하기로/.test(text))return true;
+ if(!word||word==='오늘')return false;
+ if(/(?:했|갔|았|었|왔|봤|셨|췄|렸)(?:다|어|고|지|습니다)/.test(text)&&!/예약|예정/.test(text))return false;
+ if(!base)return true;
+ let date=word.match(/^(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일$/);
+ if(date)return [date[1]||base.slice(0,4),date[2].padStart(2,'0'),date[3].padStart(2,'0')].join('-')>base;
+ if(validDate(word))return word>base;
+ return resolvePlanDate(word,base)>base;
+}
+function temporalLabels(text,base){
  let planning=false;
  return temporalParts(text).map(part=>{
-  if(futureReference(part))planning=true;
+  if(futureReference(part,base))planning=true;
   else if(/^오늘/.test(part.trim()))planning=false;
   else if(!planning||!/(?:\d{1,2}\s*(?:시|:)|가야|해야|만나야|만날|하기로|예약|할\s*거|갈\s*거)/.test(part))planning=false;
   return {text:part,future:planning};
  });
 }
-export function futurePlanText(turns){
- return turns.flatMap(t=>temporalLabels(t.answer)).filter(part=>part.future).map(part=>part.text).join('\n').slice(0,2000);
+export function futurePlanText(turns,base){
+ return turns.flatMap(t=>temporalLabels(t.answer,base)).filter(part=>part.future).map(part=>part.text).join('\n').slice(0,2000);
 }
-export function experienceTurns(turns){
- return turns.map(t=>({...t,answer:temporalLabels(t.answer).filter(part=>!part.future).map(part=>part.text).join(' ').trim()}));
+export function experienceTurns(turns,base){
+ return turns.map(t=>({...t,answer:temporalLabels(t.answer,base).filter(part=>!part.future).map(part=>part.text).join(' ').trim()}));
 }

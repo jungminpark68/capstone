@@ -1,9 +1,10 @@
+import {createSampleDiaries} from './sample-diaries.js';
 import {calendarEvent,nextDate,localPlans,experienceTurns,validDate,monthDays,shiftMonth,planCandidate,futurePlanText} from './calendar.js';
 import {localReply} from './conversation.js';
-import {getDraft,putDraft,removeDraft,putEntry,listEntries,removeEntry,listEvents,putEvent,putEvents,removeEvent,updateEvent,resetAppData} from './storage.js';
-import {localDate,readableDate,requiresDiaryPhoto,newSession,currentImage,makeEntry,restorable,conversationTranscript} from './state.js';
+import {getDraft,putDraft,removeDraft,getEntry,putEntry,installSampleEntries,samplesInstalled,listEntries,removeEntry,listEvents,putEvent,putEvents,removeEvent,updateEvent,resetAppData} from './storage.js';
+import {localDate,readableDate,requiresDiaryPhoto,diaryPhotos,newSession,currentImage,makeEntry,restorable,conversationTranscript} from './state.js';
 import {mountSceneForm} from './scene-form.js';
-import {localExperienceEvents,createExperienceBundle,chooseExperience,prepareExperience,collectionQuestion,applyCollectionAnswer,composeExperienceScene,selectedDiaryText,applyExperiencePreference,reconcileExperienceContext} from './experience-flow.js';
+import {localExperienceEvents,createExperienceBundle,chooseExperience,collectionQuestion,applyCollectionAnswer,composeExperienceScene,selectedDiaryText,applyExperiencePreference,reconcileExperienceContext} from './experience-flow.js';
 import {renderDiaryDetail,diaryImageSource} from './diary-view.js';
 import {createDiaryEventsExport,diaryEventsFileName} from './diary-export.js';
 import {diaryCheckRequest,diaryCheckPrediction,currentDiaryCheck,renderDiaryCheck} from './diary-verification.js';
@@ -70,7 +71,7 @@ async function task(fn,message,{drawing=false}={}){
 }
 $('retry').onclick=()=>retryAction?.();
 async function api(path,data,{signal}={}){
- if(STANDALONE){if(path==='scene-text')return {body:selectedDiaryText(data),mode:'local'};if(path==='scene-draft'){const candidates=localExperienceEvents(data.session);return {candidates,candidate:candidates[0]};}if(path==='scene-answer'){const candidate=applyCollectionAnswer(data.candidate,data.field,data.answer);return {candidate,nextQuestion:collectionQuestion(candidate)};}if(path==='question')return localReply({...data,turns:experienceTurns(data.turns)});if(path==='plans')return {events:localPlans(data),mode:'local'};if(path==='draft'){const answers=experienceTurns(data.turns).map(t=>t.answer.trim()).filter(Boolean);if(!answers.length)throw new Error('오늘 실제로 하신 이야기를 한 가지만 들려주세요.');return {title:'오늘의 소중한 기억',body:answers.join('\n'),scene:answers.join(' ').slice(0,3000),mode:'local'};}throw new Error('단독 체험 화면에서는 AI 그림을 만들 수 없어요. 서버 실행과 API 키 연결이 필요해요.');}
+ if(STANDALONE){if(path==='scene-text')return {body:selectedDiaryText(data),mode:'local'};if(path==='scene-draft'){const candidates=localExperienceEvents(data.session);return {candidates,candidate:candidates[0]};}if(path==='scene-answer'){const candidate=applyCollectionAnswer(data.candidate,data.field,data.answer);return {candidate,nextQuestion:collectionQuestion(candidate)};}if(path==='question')return localReply({...data,turns:experienceTurns(data.turns,data.date)});if(path==='plans')return {events:localPlans(data),mode:'local'};if(path==='draft'){const answers=experienceTurns(data.turns,data.date).map(t=>t.answer.trim()).filter(Boolean);if(!answers.length)throw new Error('오늘 실제로 하신 이야기를 한 가지만 들려주세요.');return {title:'오늘의 소중한 기억',body:answers.join('\n'),scene:answers.join(' ').slice(0,3000),mode:'local'};}throw new Error('단독 체험 화면에서는 AI 그림을 만들 수 없어요. 서버 실행과 API 키 연결이 필요해요.');}
  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(path==='verification'?100000:55000)]):AbortSignal.timeout(['illustration','scene-illustration'].includes(path)?135000:path==='verification'?100000:55000)});
  let result;try{result=await response.json();}catch{throw new Error('서버의 응답을 읽지 못했어요. 서버가 실행 중인지 확인해 주세요.');}if(!response.ok)throw new Error(result.error||'AI 연결에 실패했어요.');return result;
 }
@@ -100,13 +101,13 @@ function updateDateOptions(){
 $('date').addEventListener('input',updateDateOptions);
 async function initialQuestion(){
  await task(async()=>{
-  const response=await api('question',sessionInput([]));
+  const response=await api('question',sessionInput([],state.photos));
   state.question=state.date<localDate()?response.question.replace('오늘 하루 중','그날'):response.question;
   state.answer='';paintConversation();view('conversation');await persist();
  },'첫 이야기를 준비하고 있어요…');
 }
 function requestMissingPhoto(stage){
- if(state.photos.length||!requiresDiaryPhoto(state.date))return false;
+ if(state.photos.length||!requiresDiaryPhoto(state.sceneRecord?.eventDate||state.sceneCandidate?.eventDate||state.date))return false;
  state.afterPhotoStage=stage;
  renderPhotos();view('photos');
  return true;
@@ -142,12 +143,12 @@ $('resumeDraft').onclick=()=>{
 };
 async function resize(file){const bitmap=await createImageBitmap(file);try{const scale=Math.min(1,900/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.7);}finally{bitmap.close();}}
 function renderPhotos(){
- const required=requiresDiaryPhoto(state?.date);
+ const required=requiresDiaryPhoto(state?.sceneCandidate?.eventDate||state?.date);
  $('withoutPhotos').hidden=required;
  $('photoGuidance').textContent=required?'8일 이상 지난 이야기예요. 그날의 사진을 한 장 이상 골라주세요.':'한 장도 좋아요. 최대 다섯 장까지 고를 수 있어요.';
  $('photoCount').textContent=state?.photos.length?`${state.photos.length}장을 골랐어요. 더 골라도 좋아요. (최대 5장)`:'JPG · PNG · WebP / 한 장당 8MB 이하';$('photoGrid').replaceChildren();$('conversationPhotos').replaceChildren();
  for(const [i,src] of (state?.photos||[]).entries()){
-  const tile=document.createElement('div');tile.className='photo-tile';const img=document.createElement('img');img.src=src;img.alt=`고른 사진 ${i+1}`;const remove=document.createElement('button');remove.textContent=`${i+1}번 사진 빼기`;remove.onclick=()=>{state.photos.splice(i,1);renderPhotos();scheduleSave();};tile.append(img,remove);$('photoGrid').append(tile);
+  const tile=document.createElement('div');tile.className='photo-tile';const img=document.createElement('img');img.src=src;img.alt=`고른 사진 ${i+1}`;const remove=document.createElement('button');remove.textContent=`${i+1}번 사진 빼기`;remove.onclick=()=>{state.photos.splice(i,1);for(const [id,indices] of Object.entries(state.eventPhotoIndices||{}))state.eventPhotoIndices[id]=indices.filter(n=>n!==i).map(n=>n>i?n-1:n);renderPhotos();scheduleSave();};tile.append(img,remove);$('photoGrid').append(tile);
   const small=img.cloneNode();$('conversationPhotos').append(small);
  }
 }
@@ -167,7 +168,7 @@ $('beginPhotos').onclick=()=>{
  continueFromPhotos();
 };
 $('withoutPhotos').onclick=()=>{
- if(requiresDiaryPhoto(state.date)){renderPhotos();return;}
+ if(requiresDiaryPhoto(state.sceneCandidate?.eventDate||state.date)){renderPhotos();return;}
  state.photos=[];renderPhotos();continueFromPhotos();
 };
 function paintConversation(){
@@ -178,13 +179,13 @@ function paintConversation(){
  for(const turn of state?.turns||[]){const p=document.createElement('p');p.textContent=`기억잇다: ${turn.question}\n나: ${turn.answer||'(이 질문은 쉬어갔어요)'}`;$('transcript').append(p);}renderPhotos();
 }
 $('answer').oninput=()=>{if(state){state.answer=$('answer').value;scheduleSave();}};
-function sessionInput(turns=state.turns){return {turns,photos:state.photos,date:state.date,todayEvents:state.date<localDate()?[]:state.todayEvents||[]};}
+function sessionInput(turns=state.turns,photos=[]){return {turns,photos,date:state.date,todayEvents:state.date<localDate()?[]:state.todayEvents||[]};}
 async function makeDraft(turns){
  if(!turns.some(t=>t.answer.trim()))throw new Error('짧은 이야기 하나만 남겨주시면 일기로 정리할 수 있어요.');
  const response=await api('draft',sessionInput(turns));state.turns=turns;state.answer='';state.draft={title:response.title,body:response.body,scene:response.scene};state.dayNarrative=response.body;state.image='';state.imageScene='';state.imageEventId=null;state.sceneRecord=null;state.sceneCandidate=null;state.scenePreparationOpen=false;state.imageSkippedForTest=false;
  let candidates;
  try{const prepared=await api('scene-draft',{draft:state.draft,session:sessionInput(turns)});candidates=prepared.candidates||(prepared.candidate?[prepared.candidate]:[]);}catch{candidates=localExperienceEvents(sessionInput(turns));}
- if(candidates?.length){state.experienceBundle=createExperienceBundle(candidates,state.draft.body,{turns:experienceTurns(turns)});state.experienceBundle.sourceUtterances=experienceTurns(turns).map(t=>t.answer);if(state.experienceBundle.selectedEventId)state.draft.scene=state.experienceBundle.events.find(event=>event.id===state.experienceBundle.selectedEventId).scene;}
+ if(candidates?.length){state.experienceBundle=createExperienceBundle(candidates,state.draft.body,{turns:experienceTurns(turns,state.date)});state.experienceBundle.sourceUtterances=experienceTurns(turns,state.date).map(t=>t.answer);if(selectedExperience())useEventDraft(selectedExperience());}
  else state.experienceBundle=null;
  $('draftNote').textContent=response.mode==='ai'?'내 이야기와 맞는지 편하게 읽어보세요.':'말씀해주신 이야기를 모았어요. 원하는 표현으로 고칠 수 있어요.';paintReview();view('review');await persist();
 }
@@ -194,7 +195,7 @@ function advance({skip=false,finish=false}={}){
  task(async()=>{
  if(!skip&&!finish&&!answer)throw new Error('짧게 적어도 좋아요. 답하기 어려우면 ‘다른 이야기 할래요’를 눌러주세요.');
  if(finish||turns.length>=6){await finishToday(turns);return;}
- const response=await api('question',sessionInput(turns));
+ const response=await api('question',sessionInput(turns,turns.length===1||/사진/.test(turns.at(-1)?.answer)?state.photos:[]));
  if(response.ready){await finishToday(turns);return;}
  state.turns=turns;state.answer='';state.question=response.question;paintConversation();view(response.rest?'rest':'conversation');await persist();
  },finish?'오늘 이야기를 정리하고 있어요…':'말씀해주신 이야기를 듣고 있어요…');
@@ -204,22 +205,32 @@ $('readQuestion').onclick=()=>read(state.question);$('readDiary').onclick=()=>re
 function paintReview(){
  if(!state?.draft)return;
  $('draftNote').hidden=false;
- $('reviewDate').textContent=readableDate(state.date);$('previewTitle').textContent=state.draft.title;$('previewBody').textContent=state.draft.body;$('previewScene').textContent=state.draft.scene;
+ $('reviewDate').textContent=readableDate(selectedExperience()?.eventDate||state.date);$('previewTitle').textContent=state.draft.title;$('previewBody').textContent=state.draft.body;$('previewScene').textContent=state.draft.scene;
  for(const id of ['title','body','scene'])$(id).value=state.draft[id];
- $('editPanel').hidden=true;$('editToggle').setAttribute('aria-expanded','false');$('scenePreparation').hidden=true;$('reviewOverview').hidden=false;$('reviewTitle').textContent='이렇게 남겨볼까요?';renderExperienceChoices();renderDialogue($('reviewDialogue'),conversationTranscript(state));
+ $('editToggle').hidden=!selectedExperience();$('editPanel').hidden=true;$('editToggle').setAttribute('aria-expanded','false');$('scenePreparation').hidden=true;$('reviewOverview').hidden=false;$('reviewTitle').textContent='이렇게 남겨볼까요?';renderExperienceChoices();renderDialogue($('reviewDialogue'),conversationTranscript(state));
  if(state.scenePreparationOpen&&state.experienceBundle?.selectedEventId)paintScenePreparation();
  const stale=state.image&&!currentImage(state);$('imageNotice').hidden=!stale;$('imageNotice').textContent='그림 장면을 바꿨어요. 확인한 새 장면으로 다시 그릴게요.';
  $('draw').textContent=currentImage(state)||state.imageSkippedForTest?'완성한 그림일기 보기':'이 이야기로 계속하기';
 }
 $('editToggle').onclick=()=>{const open=$('editPanel').hidden;$('editPanel').hidden=!open;$('editToggle').setAttribute('aria-expanded',String(open));if(open)$('title').focus();};
-for(const id of ['title','body','scene'])$(id).oninput=()=>{state.draft[id]=$(id).value;if(id==='scene'){state.sceneRecord=null;state.sceneCandidate=null;state.image='';state.imageScene='';state.imageSkippedForTest=false;const selected=state.experienceBundle?.events.find(e=>e.id===state.experienceBundle.selectedEventId);if(selected){selected.scene=state.draft.scene;selected.confirmed=false;}}scheduleSave();};
+function useEventDraft(event){
+ const edits=state.eventEdits?.[event.id]||{};
+ state.draft={title:edits.title??event.title,body:edits.body??(selectedDiaryText(event)||event.scene),scene:edits.scene??event.scene};
+}
+for(const id of ['title','body','scene'])$(id).oninput=()=>{
+ const event=selectedExperience();if(!event)return;
+ const edits=(state.eventEdits??={})[event.id]??={};
+ edits[id]=$(id).value;state.draft[id]=edits[id];
+ if(id==='scene'){state.sceneRecord=null;state.image='';state.imageScene='';state.imageSkippedForTest=false;event.scene=edits.scene;event.confirmed=false;state.sceneCandidate=event;}
+ scheduleSave();
+};
 $('applyEdits').onclick=()=>{if(!state.draft.title.trim()||!state.draft.body.trim()||!state.draft.scene.trim()){notify('제목과 이야기, 그림 장면이 비어 있지 않은지 확인해 주세요.',true);return;}paintReview();notify('수정한 이야기를 확인해 주세요.');persist();$('previewTitle').scrollIntoView({block:'start',behavior:'instant'});};
 function selectedExperience(){return state?.experienceBundle?.events.find(event=>event.id===state.experienceBundle.selectedEventId);}
 function renderExperienceChoices(){
  const bundle=state.experienceBundle;$('eventSelection').hidden=!bundle;if(!bundle)return;
- if(!state.image)applyExperiencePreference(bundle,experienceTurns(state.turns));
+ if(!state.image)applyExperiencePreference(bundle,experienceTurns(state.turns,state.date));
  $('eventChoices').replaceChildren();$('fullDayStory').textContent=state.dayNarrative||bundle.diaryNarrative;
- for(const event of bundle.events){const button=document.createElement('button');button.type='button';button.className='event-choice';button.dataset.eventId=event.id;button.setAttribute('aria-pressed',String(bundle.selectedEventId===event.id));const heading=document.createElement('strong');heading.textContent=event.title;const summary=document.createElement('span');summary.textContent=event.scene.slice(0,180);button.append(heading,summary);button.onclick=()=>{if(bundle.selectedEventId===event.id)return;const selected=chooseExperience(bundle,event.id);state.sceneCandidate=selected;state.sceneRecord=null;state.imageSkippedForTest=false;state.image='';state.imageScene='';state.imageEventId=null;state.imageGeneration=null;state.scenePreparationOpen=false;state.sceneAnswer='';state.draft.title=selected.title;state.draft.body=selected.scene;state.draft.scene=selected.scene;paintReview();scheduleSave();};$('eventChoices').append(button);}
+ for(const event of bundle.events){const button=document.createElement('button');button.type='button';button.className='event-choice';button.dataset.eventId=event.id;button.setAttribute('aria-pressed',String(bundle.selectedEventId===event.id));const heading=document.createElement('strong');heading.textContent=event.title;const summary=document.createElement('span');summary.textContent=event.scene.slice(0,180);button.append(heading,summary);button.onclick=()=>{if(bundle.selectedEventId===event.id)return;const selected=chooseExperience(bundle,event.id);state.sceneCandidate=selected;state.sceneRecord=null;state.imageSkippedForTest=false;state.image='';state.imageScene='';state.imageEventId=null;state.imageGeneration=null;state.scenePreparationOpen=false;state.sceneAnswer='';useEventDraft(selected);paintReview();scheduleSave();};$('eventChoices').append(button);}
  const alreadyChosen=bundle.selectionSource==='explicit_conversation_preference';
  $('eventChoices').hidden=bundle.events.length===1;
  $('eventSelectionTitle').textContent=alreadyChosen?'남기고 싶다고 말씀하신 이야기예요':bundle.events.length>1?'어떤 내용을 그림일기로 만들고 싶으세요?':'이 이야기를 그림으로 남겨요';
@@ -236,13 +247,20 @@ function paintScenePreparation(){
  $('scenePreparation').hidden=false;state.scenePreparationOpen=true;
  $('reviewOverview').hidden=true;$('draftNote').hidden=true;$('reviewTitle').textContent='그림일기를 함께 채워요';
  $('selectedSceneLabel').textContent=`선택한 이야기: ${candidate.title}`;
- const next=collectionQuestion(candidate);$('sceneCollectionPanel').hidden=!next;$('sceneConfirmationPanel').hidden=!!next;$('confirmSceneDraw').hidden=!!next;$('confirmSceneTest').hidden=!!next;
+ const next=state.finishedQuestions?.[candidate.id]?null:collectionQuestion(candidate);$('sceneCollectionPanel').hidden=!next;$('sceneConfirmationPanel').hidden=!!next;$('confirmSceneDraw').hidden=!!next;$('confirmSceneTest').hidden=!!next;
  if(next){$('sceneQuestion').textContent=next.question;$('sceneAnswer').value=state.sceneAnswer||'';state.collectionField=next.field;sceneForm=null;}
  else{
   candidate.diaryNarrative=state.dayNarrative||state.experienceBundle.diaryNarrative||state.draft.body;candidate.supportingContext=state.experienceBundle.events.filter(e=>e.id!==candidate.id).map(e=>e.scene.slice(0,400));candidate.supportingContextStatus=candidate.supportingContext.length?'provided':'none';candidate.unusedEventIds=state.experienceBundle.events.filter(e=>e.id!==candidate.id).map(e=>e.id);
-  candidate.scene=composeExperienceScene(candidate);putSelectedCandidate(candidate);state.draft.scene=candidate.scene;state.draft.title=candidate.title;state.draft.body=selectedDiaryText(candidate);$('previewTitle').textContent=state.draft.title;$('previewBody').textContent=state.draft.body;
-  $('previewScene').textContent=candidate.scene;$('sceneSummary').textContent=`${candidate.place.name||'장소 미확인'} · ${candidate.people.map(p=>p.name).join(', ')} · ${candidate.activity||'활동 미확인'}\n${candidate.scene}\n모르거나 건너뛴 내용은 그대로 남기고 그림에 새 사실로 추가하지 않아요.`;
-  sceneForm=mountSceneForm($('sceneFields'),candidate,raw=>{putSelectedCandidate(raw);state.image='';state.imageScene='';scheduleSave();});
+  const edits=state.eventEdits?.[candidate.id]||{};
+  candidate.scene=edits.scene??composeExperienceScene(candidate);candidate.title=edits.title??candidate.title;
+  putSelectedCandidate(candidate);useEventDraft(candidate);paintEventPhotos(candidate);$('previewTitle').textContent=state.draft.title;$('previewBody').textContent=state.draft.body;
+  $('previewScene').textContent=candidate.scene;$('sceneSummary').textContent=(edits.body?'내가 고친 글 · '+edits.body+'\n\n':'')+`${candidate.place.name||'장소 미확인'} · ${candidate.people.map(p=>p.name).join(', ')} · ${candidate.activity||'활동 미확인'}\n${candidate.scene}\n모르거나 건너뛴 내용은 그대로 남기고 그림에 새 사실로 추가하지 않아요.`;
+  sceneForm=mountSceneForm($('sceneFields'),candidate,raw=>{
+   const edits=(state.eventEdits??={})[raw.id]??={};
+   if(raw.title!==candidate.title||Object.hasOwn(edits,'title'))edits.title=raw.title;
+   if(raw.scene!==candidate.scene||Object.hasOwn(edits,'scene'))edits.scene=raw.scene;
+   putSelectedCandidate(raw);state.image='';state.imageScene='';scheduleSave();
+  });
  }
 }
 async function draw(){
@@ -250,12 +268,30 @@ async function draw(){
  if(currentImage(state)||state.imageSkippedForTest&&state.sceneRecord?.confirmed){paintResult();view('result');return;}
  if(state.experienceBundle&&!state.experienceBundle.selectedEventId){notify('그림으로 남길 이야기를 하나 골라주세요.');$('eventSelectionTitle').focus();return;}
  await task(async()=>{
-  if(!state.experienceBundle){const response=await api('scene-draft',{draft:state.draft,session:sessionInput(state.turns)});const candidates=response.candidates||(response.candidate?[response.candidate]:[]);state.experienceBundle=createExperienceBundle(candidates,state.draft.body,{turns:experienceTurns(state.turns)});renderExperienceChoices();if(!state.experienceBundle.selectedEventId)return;}
+  if(!state.experienceBundle){const response=await api('scene-draft',{draft:state.draft,session:sessionInput(state.turns)});const candidates=response.candidates||(response.candidate?[response.candidate]:[]);state.experienceBundle=createExperienceBundle(candidates,state.draft.body,{turns:experienceTurns(state.turns,state.date)});renderExperienceChoices();if(!state.experienceBundle.selectedEventId)return;}
   state.sceneCandidate=selectedExperience();paintScenePreparation();$('scenePreparationTitle').focus();await persist();
  },'그림으로 남길 이야기를 함께 확인해요…');
 }
 $('draw').onclick=draw;$('readEventSelection').onclick=()=>read($('eventSelectionTitle').textContent);
 $('closeScenePreparation').onclick=()=>{state.scenePreparationOpen=false;paintReview();scheduleSave();};
+$('finishDetails').onclick=()=>{
+ const event=selectedExperience();if(!event)return;
+ (state.finishedQuestions??={})[event.id]=true;paintScenePreparation();scheduleSave();
+};
+function paintEventPhotos(event){
+ const grid=$('eventPhotoChoices');grid.replaceChildren();
+ const chosen=diaryPhotos(state,event.id);
+ for(const [i,src] of state.photos.entries()){
+  const label=document.createElement('label'),input=document.createElement('input'),img=document.createElement('img');
+  input.type='checkbox';input.checked=chosen.includes(src);img.src=src;img.alt='';
+  label.append(input,img,document.createTextNode(`사진 ${i+1}`));grid.append(label);
+  input.onchange=()=>{
+   (state.eventPhotoIndices??={})[event.id]=[...grid.querySelectorAll('input')].flatMap((box,n)=>box.checked?[n]:[]);
+   scheduleSave();
+  };
+ }
+}
+$('addEventPhoto').onclick=()=>{state.afterPhotoStage='review';renderPhotos();view('photos');};
 $('sceneAnswer').oninput=()=>{state.sceneAnswer=$('sceneAnswer').value;scheduleSave();};
 function submitSceneAnswer(override){
  if(busy)return;const candidate=structuredClone(state.sceneCandidate),next=collectionQuestion(candidate),answer=typeof override==='string'?override:$('sceneAnswer').value.trim();if(!next)return;
@@ -265,14 +301,18 @@ function submitSceneAnswer(override){
 $('sceneReply').onclick=()=>submitSceneAnswer();$('sceneUnknown').onclick=()=>submitSceneAnswer('잘 모르겠어요.');$('sceneDecline').onclick=()=>submitSceneAnswer('이 질문은 건너뛸게요.');$('readSceneQuestion').onclick=()=>read($('sceneQuestion').textContent);
 async function completeScene({skipPicture=false}={}){
  if(skipPicture&&!developerToolsEnabled())return;
- if(requestMissingPhoto('review'))return;
  let drawn=false;
  await task(async()=>{
   if(!sceneForm||$('sceneConfirmationPanel').hidden)throw new Error('선택한 사건의 확인 질문을 먼저 마쳐주세요.');
-  const record=sceneForm.confirm(true);chooseExperience(state.experienceBundle,record.id);
+  const record=sceneForm.confirm(true);
+  if(record.eventDate>localDate())throw new Error('오늘까지의 경험 날짜를 골라주세요.');
+  if(requiresDiaryPhoto(record.eventDate||state.date)&&!diaryPhotos(state,record.id).length){
+   $('eventPhotos').scrollIntoView({block:'center'});throw new Error('8일 이상 지난 이야기예요. 이 사건의 그날 사진을 한 장 이상 골라주세요.');
+  }
+  chooseExperience(state.experienceBundle,record.id);
   putSelectedCandidate(record);state.sceneRecord=record;state.sceneCandidate=record;
   state.draft.scene=record.scene;state.draft.title=record.title;
-  state.draft.body=selectedDiaryText(record);
+  state.draft.body=state.eventEdits?.[record.id]?.body??(selectedDiaryText(record)||record.scene);
   if(skipPicture){
    checkAbort?.abort();checkAbort=null;state.image='';state.imageScene='';state.imageEventId=null;state.imageGeneration=null;state.imageId=null;state.imageVerification=null;state.imageSkippedForTest=true;
   }else{
@@ -292,7 +332,7 @@ $('verifyImage').onclick=async()=>{
  location.href=STANDALONE?'verification-demo.html#custom':'/verification#custom';
 };
 function paintResult(){
- paintImportance();$('resultDate').textContent=readableDate(state.date);$('resultHeading').textContent=state.draft.title;$('resultBody').textContent=state.draft.body;
+ paintImportance();$('resultDate').textContent=readableDate(state.sceneRecord?.eventDate||state.date);$('resultHeading').textContent=state.draft.title;$('resultBody').textContent=state.draft.body;
  const image=currentImage(state);$('illustration').parentElement.hidden=!image;
  if(image)$('illustration').src=image;else $('illustration').removeAttribute('src');
  $('resultTitle').textContent=state.imageSkippedForTest?'그림일기 내용이 완성됐어요':'오늘의 그림일기가 완성됐어요';
@@ -376,12 +416,15 @@ function ratingReady(){
 }
 async function saveEntry(){
  if(requestMissingPhoto('result'))return;
+ if(requiresDiaryPhoto(state.sceneRecord?.eventDate||state.date)&&!diaryPhotos(state,state.sceneRecord?.id).length){
+  state.scenePreparationOpen=true;paintReview();view('review');notify('이 사건과 함께 저장할 사진을 골라주세요.',true);return;
+ }
  const skipped=state?.imageSkippedForTest===true;
  if(currentDiaryCheck(state)?.status==='checking'){notify('그림을 확인 중이에요. 잠시 기다리거나 확인은 나중에 하기를 선택해 주세요.');return;}
  if(!ratingReady())return;
  await task(async()=>{const entry=entryForExport();createDiaryEventsExport(entry);
  if(!entry.image&&!skipped)throw new Error('확인한 이야기로 그림을 먼저 만들어 주세요.');
- await putEntry(entry);selectedEntry=entry;await clearWorking();$('doneDescription').textContent=skipped?'그림 생략 테스트 기록을 저장했어요. 별점과 매칭용 JSON도 함께 확인할 수 있어요.':'나눈 이야기와 그림을 내 일기장에 담았어요. 언제든 다시 펼쳐보세요.';view('done');
+ entry.thumbnail=await entryThumbnail(entry.image);await putEntry(entry);selectedEntry=entry;await clearWorking();$('doneDescription').textContent=skipped?'그림 생략 테스트 기록을 저장했어요. 별점과 매칭용 JSON도 함께 확인할 수 있어요.':'나눈 이야기와 그림을 내 일기장에 담았어요. 언제든 다시 펼쳐보세요.';view('done');
  },'일기장에 소중히 담고 있어요…');
 }
 $('save').onclick=()=>saveEntry();
@@ -402,15 +445,45 @@ function downloadBackup(entry){downloadCheckFile(`기억잇다_전체원본백�
 $('backupResult').onclick=async()=>{try{const entry=entryForExport();await persist();downloadBackup(entry);}catch(error){notify(error.message,true);}};
 $('backupSaved').onclick=()=>{try{downloadBackup(selectedEntry);}catch(error){notify(error.message,true);}};
 $('backupReview').onclick=async()=>{try{const entry=entryForExport();await persist();downloadBackup(entry);}catch(error){notify(error.message,true);}};
-async function showHistory(){await task(async()=>{const entries=await listEntries();$('diaries').replaceChildren();
+async function entryThumbnail(image){
+ if(!image)return '';
+ try{
+  const img=new Image();img.src=image;await img.decode();
+  const canvas=document.createElement('canvas'),ratio=Math.min(1,240/Math.max(img.width,img.height));
+  canvas.width=Math.max(1,Math.round(img.width*ratio));canvas.height=Math.max(1,Math.round(img.height*ratio));
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',0.7);
+ }catch{return '';}
+}
+async function openStoredDiary(id,from){
+ await task(async()=>{
+  const entry=await getEntry(id);if(!entry)throw new Error('이 일기는 더 이상 일기장에 없어요.');
+  detailReturn=from;openEntry(entry);
+ },'일기를 펼치고 있어요…');
+}
+let detailReturn='history';
+const oldCovers=new IntersectionObserver(items=>{
+ for(const item of items)if(item.isIntersecting){
+  const img=item.target;oldCovers.unobserve(img);
+  getEntry(img.dataset.entryId).then(entry=>{if(entry&&img.isConnected)img.src=diaryImageSource(entry.image);}).catch(()=>{});
+ }
+});
+async function showHistory(){await task(renderHistory,'일기장을 펼치고 있어요…');}
+$('loadSamples').onclick=()=>task(async()=>{
+ const entries=await createSampleDiaries(localDate());
+ for(const entry of entries)entry.thumbnail=await entryThumbnail(entry.image);
+ await installSampleEntries(entries);await renderHistory();
+},'샘플 그림일기를 일기장에 담고 있어요…');
+async function renderHistory(){
+ oldCovers.disconnect();
+ const entries=await listEntries();$('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
  if(!entries.length){const card=document.createElement('div');card.className='empty-state';const h=document.createElement('h2');h.textContent='첫 번째 이야기를 기다리고 있어요';const p=document.createElement('p');p.textContent='오늘 드신 음식이나 잠깐의 산책도 좋은 일기가 돼요.';const button=document.createElement('button');button.className='primary';button.textContent='이야기 시작하기';button.onclick=()=>view('home');card.append(h,p,button);$('diaries').append(card);}
  for(const entry of entries){const card=document.createElement('article');card.className='diary-card';
- if(diaryImageSource(entry.image)){const img=document.createElement('img');img.src=entry.image;img.alt='AI가 그린 일기 삽화';img.loading='lazy';card.append(img);}else{const cover=document.createElement('div');cover.className='text-cover';cover.textContent='오늘의 이야기';card.append(cover);}
- const content=document.createElement('div');content.className='diary-card-content';const date=document.createElement('time');date.dateTime=entry.date;date.textContent=readableDate(entry.date);const heading=document.createElement('h2');heading.textContent=entry.title;const excerpt=document.createElement('p');excerpt.textContent=entry.body;const button=document.createElement('button');button.className='secondary';button.textContent='일기 펼쳐보기';button.setAttribute('aria-label',`${entry.title} 일기 펼쳐보기`);button.onclick=()=>openEntry(entry);content.append(date,heading,excerpt,button);card.append(content);$('diaries').append(card);}
+ if(entry.hasImage){const img=document.createElement('img');if(entry.thumbnail)img.src=entry.thumbnail;else{img.dataset.entryId=entry.id;oldCovers.observe(img);}img.alt='AI가 그린 일기 삽화';img.loading='lazy';card.append(img);}else{const cover=document.createElement('div');cover.className='text-cover';cover.textContent='오늘의 이야기';card.append(cover);}
+ const content=document.createElement('div');content.className='diary-card-content';const date=document.createElement('time');date.dateTime=entry.date;date.textContent=readableDate(entry.date);const heading=document.createElement('h2');heading.textContent=(entry.sample?'샘플 · ':'')+entry.title;const excerpt=document.createElement('p');excerpt.textContent=entry.body;const button=document.createElement('button');button.className='secondary';button.textContent='일기 펼쳐보기';button.setAttribute('aria-label',`${entry.title} 일기 펼쳐보기`);button.onclick=()=>openStoredDiary(entry.id,'history');content.append(date,heading,excerpt,button);card.append(content);$('diaries').append(card);}
  view('history');
- },'일기장을 펼치고 있어요…');}
-function openEntry(entry){selectedEntry=entry;renderDiaryDetail($('detailCard'),entry);paintEventsExport('saved',entry);view('detail');}
-$('historyButton').onclick=showHistory;$('doneHistory').onclick=showHistory;$('detailBack').onclick=showHistory;$('historyReturn').onclick=()=>{notify('');returnToScreen(state?.stage||'home');};
+}
+function openEntry(entry){$('detailBack').textContent=detailReturn==='calendar'?'달력으로 돌아가기':'일기장으로 돌아가기';selectedEntry=entry;renderDiaryDetail($('detailCard'),entry);paintEventsExport('saved',entry);view('detail');}
+$('historyButton').onclick=showHistory;$('doneHistory').onclick=showHistory;$('detailBack').onclick=()=>detailReturn==='calendar'?reopenCalendar():showHistory();$('historyReturn').onclick=()=>{notify('');returnToScreen(state?.stage||'home');};
 $('readSaved').onclick=()=>read(`${selectedEntry.title}. ${selectedEntry.body}`);
 $('deleteSaved').onclick=async()=>{if(!await ask('이 일기를 지울까요?','삭제한 일기는 다시 복구하기 어려워요. 보관하려면 먼저 파일로 내려받아 주세요.','일기 삭제하기'))return;await task(async()=>{await removeEntry(selectedEntry.id);selectedEntry=null;},'일기를 정리하고 있어요…');if(!selectedEntry)showHistory();};
 $('clearDraft').onclick=async()=>{if(!state&&!savedDraft){notify('작성 중인 이야기가 없어요.');return;}if(await ask('쓰던 이야기를 지울까요?','저장한 일기는 남아 있어요. 작성 중인 사진과 대화만 지워져요.','쓰던 이야기 지우기'))await task(async()=>{await clearWorking();view('home');},'쓰던 이야기를 정리하고 있어요…');};
@@ -455,10 +528,10 @@ async function refreshHomeSchedule(){
 }
 
 async function finishToday(turns){
- if(!experienceTurns(turns).some(t=>t.answer.trim()))throw new Error('그날 실제로 하신 이야기를 한 가지만 들려주세요.');
+ if(!experienceTurns(turns,state.date).some(t=>t.answer.trim()))throw new Error('그날 실제로 하신 이야기를 한 가지만 들려주세요.');
  if(state.plansReviewed||state.date<localDate()){await makeDraft(turns);return;}
  state.turns=turns;state.answer='';
- if(!state.tomorrowText)state.tomorrowText=futurePlanText(turns);
+ if(!state.tomorrowText)state.tomorrowText=futurePlanText(turns,state.date);
  paintTomorrow();view('tomorrow');await persist();
 }
 function paintTomorrow(){
@@ -512,8 +585,13 @@ async function showCalendar(){
 }
 async function renderCalendar(){
  const date=$('calendarDate').value;if(!validDate(date))throw new Error('날짜를 선택해 주세요.');
- const all=await listEvents(),events=all.filter(e=>e.date===date).sort(eventOrder);
- paintMonth(date,all);$('calendarSelectedDate').textContent=`${date===localDate()?'오늘 · ':''}${readableDate(date)}`;$('calendarCount').textContent=events.length?`일정 ${events.length}개${events.some(e=>e.completed)?' · 완료 '+events.filter(e=>e.completed).length+'개':''}`:'';
+ const [all,diaries]=await Promise.all([listEvents(),listEntries()]),events=all.filter(e=>e.date===date).sort(eventOrder);
+ paintMonth(date,all,diaries);
+ const diaryLinks=$('calendarDiaries');diaryLinks.replaceChildren();
+ for(const diary of diaries.filter(item=>item.date===date)){
+  const button=document.createElement('button');button.className='secondary';button.textContent=(diary.sample?'샘플 일기 · ':'일기 · ')+diary.title;
+  button.onclick=()=>openStoredDiary(diary.id,'calendar');diaryLinks.append(button);
+ }$('calendarSelectedDate').textContent=`${date===localDate()?'오늘 · ':''}${readableDate(date)}`;$('calendarCount').textContent=events.length?`일정 ${events.length}개${events.some(e=>e.completed)?' · 완료 '+events.filter(e=>e.completed).length+'개':''}`:'';
  $('calendarEvents').replaceChildren();
  if(!events.length){const p=document.createElement('p');p.className='empty-state';p.textContent='아직 적어둔 일정이 없어요. 아래에서 새 일정을 적을 수 있어요.';$('calendarEvents').append(p);}
  for(const event of events){
@@ -546,7 +624,9 @@ $('calendarReturn').onclick=()=>{notify('');returnToScreen(calendarReturn);};
 function resetHomeDate(){
  const today=localDate();$('date').value=today;updateDateOptions();$('homeDate').dataset.date=today;$('todayLabel').textContent=readableDate(today);$('homeDate').textContent=`${readableDate(today)} · 오늘의 일기`;$('otherDateOptions').open=false;
 }
-function paintMonth(selected,events){
+function reopenCalendar(){return task(async()=>{await renderCalendar();view('calendar');},'달력을 펼치고 있어요…');}
+function paintMonth(selected,events,diaries=[]){
+ const diaryDates=new Set(diaries.map(diary=>diary.date));
  const [year,month]=selected.split('-');$('calendarMonth').textContent=`${year}년 ${Number(month)}월`;
  const byDate=new Map();for(const event of [...events].sort(eventOrder)){if(!byDate.has(event.date))byDate.set(event.date,[]);byDate.get(event.date).push(event);}
  const days=monthDays(selected);$('calendarGrid').replaceChildren();
@@ -558,6 +638,7 @@ function paintMonth(selected,events){
    button.setAttribute('aria-pressed',String(date===selected));if(today)button.setAttribute('aria-current','date');
    button.setAttribute('aria-label',`${readableDate(date)}${today?' 오늘':''}, ${items.length?`일정 ${items.length}개, 완료 ${items.filter(e=>e.completed).length}개: ${items.map(e=>`${readableDate(e.date)} ${e.time||'시간 미정'} ${e.title}`).join(', ')}`:'일정 없음'}`);
    const number=document.createElement('span');number.className='day-number';number.textContent=String(Number(date.slice(-2)));button.append(number);
+   if(diaryDates.has(date)){const mark=document.createElement('span');mark.className='day-count';mark.textContent='일기';button.append(mark);button.setAttribute('aria-label',button.getAttribute('aria-label')+', 그림일기 있음');}
    if(today){const mark=document.createElement('span');mark.className='today-mark';mark.textContent='오늘';button.append(mark);}
    if(items.length){const count=document.createElement('span');count.className='day-count';count.textContent=items.every(e=>e.completed)?'✓ 완료':`● ${items.filter(e=>!e.completed).length}개`;const preview=document.createElement('span');preview.className='day-preview';preview.textContent=items[0].title;button.append(count,preview);}
    button.onclick=()=>selectCalendarDate(date);button.onkeydown=event=>{

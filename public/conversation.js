@@ -48,10 +48,9 @@ export function filterFollowup(session,result){
  const issue=followupIssue(session.turns,result.question);
  return issue?{...localReply(session),filteredQuestionReason:issue}:result;
 }
-export function localReply({turns,photos=[],todayEvents=[]}) {
+export function localReply({turns,photos=[]}) {
   const guarded=conversationGuard({turns});if(guarded)return guarded;
   const c=contextOf(turns);
-  const pending=todayEvents.filter(e=>e.completed!==true);
   if(!turns.length)return {question:MEMORABLE_OPENING+(photos.length?' 고르신 사진을 보며 떠올려도 좋아요.':''),ready:false};
   const facts=followupFacts(turns);
   if(facts.preference||facts.events.length>1)return {question:facts.preference?'남기고 싶다고 말씀하신 이야기로 일기를 준비할게요.':'들려주신 이야기 중 그림으로 남길 한 가지를 함께 골라볼게요.',ready:true,selectionReady:true};
