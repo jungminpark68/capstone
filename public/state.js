@@ -1,9 +1,12 @@
-import {validDate,calendarEvent,planCandidate} from './calendar.js';
+import {validDate,calendarEvent,planCandidate,nextDate} from './calendar.js';
 import {validateSceneRecord,matchingMetadata} from './diary-record.js';
 import {experienceMatching} from './experience-flow.js';
 import {savedDiaryCheck} from './diary-verification.js';
 export function localDate(date=new Date()){
  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+export function requiresDiaryPhoto(date,today=localDate()){
+ return validDate(date)&&date<nextDate(today,-7);
 }
 export function readableDate(value){const date=new Date(`${value}T12:00:00`);return Number.isNaN(date.getTime())?value:date.toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'});}
 export function newSession(date=localDate()){

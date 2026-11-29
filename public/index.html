@@ -13,7 +13,7 @@
 </header>
 <main id="main" tabindex="-1">
   <div class="topline home-topline"><span id="todayLabel"></span><span id="mode" class="mode-badge">연결 확인 중</span></div>
-  <ol id="steps" class="steps" aria-label="일기 만드는 순서" hidden><li>오늘 이야기</li><li>다가오는 일정</li><li>일기 확인</li><li>저장하기</li></ol>
+  <ol id="steps" class="steps" aria-label="일기 만드는 순서" hidden><li>오늘 이야기</li><li id="planStep">다가오는 일정</li><li>일기 확인</li><li>저장하기</li></ol>
   <div id="workspace">
     <section id="home" class="screen" aria-labelledby="homeTitle">
       <div class="home-grid"><div class="welcome"><p class="eyebrow">나의 하루, 나의 이야기</p><h1 id="homeTitle" tabindex="-1">오늘 이야기<br>나눠볼까요?</h1><p class="lead">짧은 이야기로 오늘의 그림일기를 남겨요.</p>
@@ -22,12 +22,12 @@
       <div id="resumeCard" class="resume-card" hidden><div><strong id="resumeTitle">쓰던 이야기가 있어요</strong><p id="resumeDescription"></p></div><button id="resumeDraft" class="secondary">쓰던 이야기 이어쓰기 <span aria-hidden="true">→</span></button></div>
 
       <div id="homeSchedule" class="schedule-summary"><strong>오늘의 일정</strong><p id="homeScheduleText"></p></div>
-      <details id="otherDateOptions" class="date-choice quiet-options"><summary>다른 날의 일기도 쓸 수 있어요</summary><label for="date">기록할 날짜</label><input id="date" type="date"><div class="actions"><button id="startOtherTalk" class="secondary">이 날짜로 이야기하기</button><button id="startOtherPhotos" class="text-button">사진과 함께 쓰기</button></div></details>
+      <details id="otherDateOptions" class="date-choice quiet-options"><summary>다른 날의 일기도 쓸 수 있어요</summary><label for="date">기록할 날짜</label><input id="date" type="date" aria-describedby="datePhotoHint"><p id="datePhotoHint" class="helper">7일 전까지는 사진 없이도 쓸 수 있어요. 더 오래된 이야기는 사진이 한 장 이상 필요해요.</p><div class="actions"><button id="startOtherTalk" class="secondary">이 날짜로 이야기하기</button><button id="startOtherPhotos" class="text-button">사진과 함께 쓰기</button></div></details>
       <p class="reassurance"><span aria-hidden="true">✓</span> 언제든 쉬거나, 나중에 이어 쓸 수 있어요.</p></div>
       <aside class="diary-cover" aria-label="그림일기 소개"><div class="cover-rings" aria-hidden="true"></div><p class="cover-caption">MY LITTLE MOMENTS</p><h2>소중한 하루를<br>오래 간직하도록.</h2><svg viewBox="0 0 360 270" role="img" aria-label="나무와 꽃이 있는 공원 벤치의 안내용 일러스트"><ellipse cx="180" cy="241" rx="145" ry="15" fill="#dce2ce"/><path d="M63 225Q34 165 71 126Q90 88 119 124Q155 137 128 185L114 225" fill="#c5d1ac"/><path d="M94 225V152M94 189L70 171M94 172L112 153" stroke="#697b58" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M270 226V98" stroke="#8b7759" stroke-width="10" stroke-linecap="round"/><path d="M271 130L236 108M270 159L303 137" stroke="#8b7759" stroke-width="7" stroke-linecap="round"/><circle cx="245" cy="93" r="38" fill="#b7c7a0"/><circle cx="285" cy="77" r="45" fill="#cbd6b4"/><circle cx="310" cy="111" r="34" fill="#b9c9a3"/><path d="M136 171H235M136 187H235" stroke="#b78864" stroke-width="12" stroke-linecap="round"/><path d="M130 203H242" stroke="#a77755" stroke-width="13" stroke-linecap="round"/><path d="M143 208V235M228 208V235" stroke="#6b6958" stroke-width="7" stroke-linecap="round"/><circle cx="160" cy="88" r="23" fill="#eecb81"/><path d="M43 240V219M54 241V228M320 238V216" stroke="#839a6b" stroke-width="3"/><g fill="#cf8b79"><circle cx="43" cy="216" r="6"/><circle cx="54" cy="225" r="5"/><circle cx="320" cy="214" r="6"/></g><path d="M156 127Q164 118 172 127M173 119Q181 110 189 119" stroke="#8b957d" stroke-width="2" fill="none" stroke-linecap="round"/></svg><p class="cover-bottom">한 번의 대화가<br>나만의 그림일기가 됩니다.</p><small>서비스 소개를 위한 그림이에요.</small></aside></div>
     </section>
     <section id="photos" class="screen narrow" aria-labelledby="photosTitle" hidden>
-      <button id="photosBack" class="back-button">← 처음으로</button><p class="eyebrow">사진으로 시작하기</p><h1 id="photosTitle" tabindex="-1">함께 보고 싶은<br>사진을 골라주세요</h1><p class="lead">한 장도 좋아요. 최대 다섯 장까지 고를 수 있어요.</p>
+      <button id="photosBack" class="back-button">← 처음으로</button><p class="eyebrow">사진으로 시작하기</p><h1 id="photosTitle" tabindex="-1">함께 보고 싶은<br>사진을 골라주세요</h1><p id="photoGuidance" class="lead">한 장도 좋아요. 최대 다섯 장까지 고를 수 있어요.</p>
       <div class="photo-panel"><label for="photoFiles" class="file-label"><span class="choice-icon" aria-hidden="true">＋</span><strong>사진 고르기</strong><span>눌러서 사진첩을 열어주세요</span><input id="photoFiles" type="file" multiple accept="image/jpeg,image/png,image/webp"></label><p id="photoCount" class="helper">JPG · PNG · WebP / 한 장당 8MB 이하</p><div id="photoGrid" class="photo-grid"></div></div>
       <div class="actions"><button id="beginPhotos" class="primary">이 사진으로 이야기하기 <span aria-hidden="true">→</span></button><button id="withoutPhotos" class="secondary">사진 없이 시작할게요</button></div>
     </section>
