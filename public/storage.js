@@ -3,15 +3,14 @@ let connection;
 function database(){
  if(!connection)connection=new Promise((resolve,reject)=>{
   if(!globalThis.indexedDB){reject(new Error('이 브라우저에서 저장 기능을 사용할 수 없어요.'));return;}
-  const request=indexedDB.open(DB_NAME,3);
+  const request=indexedDB.open(DB_NAME,4);
   request.onupgradeneeded=()=>{
    const db=request.result;
    for(const name of ['entries','drafts','meta','events'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'id'});
-   if(!db.objectStoreNames.contains('entrySummaries')){
-    const summaries=db.createObjectStore('entrySummaries',{keyPath:'id'});
-    const cursor=request.transaction.objectStore('entries').openCursor();
-    cursor.onsuccess=()=>{const item=cursor.result;if(item){summaries.put(entrySummary(item.value));item.continue();}};
-   }
+   const summaries=db.objectStoreNames.contains('entrySummaries')
+    ?request.transaction.objectStore('entrySummaries'):db.createObjectStore('entrySummaries',{keyPath:'id'});
+   const cursor=request.transaction.objectStore('entries').openCursor();
+   cursor.onsuccess=()=>{const item=cursor.result;if(item){summaries.put(entrySummary(item.value));item.continue();}};
   };
   request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();connection=null;};resolve(db);};
   request.onerror=()=>{connection=null;reject(request.error);};
@@ -26,7 +25,7 @@ export const getDraft=()=>transact('drafts','readonly',s=>s.get('working'));
 export const putDraft=data=>transact('drafts','readwrite',s=>s.put({...data,id:'working'}));
 export const removeDraft=()=>transact('drafts','readwrite',s=>s.delete('working'));
 function entrySummary(entry){
- return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,sampleArtworkVersion:entry.sampleArtworkVersion||0,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
+ return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,sampleArtworkVersion:entry.sampleArtworkVersion||0,sampleIllustrationId:entry.sampleIllustrationId||null,imageGenerationSkippedForTest:entry.imageGenerationSkippedForTest===true,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
 }
 export const getEntry=id=>transact('entries','readonly',store=>store.get(id));
 async function writeEntries(change){

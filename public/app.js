@@ -1,4 +1,4 @@
-import {createSampleDiaries,SAMPLE_ARTWORK_VERSION} from './sample-diaries.js';
+import {createSampleDiaries,samplePictureTemplate,SAMPLE_ARTWORK_VERSION} from './sample-diaries.js';
 import {calendarEvent,nextDate,localPlans,experienceTurns,validDate,monthDays,shiftMonth,planCandidate,futurePlanText} from './calendar.js';
 import {localReply} from './conversation.js';
 import {getDraft,putDraft,removeDraft,getEntry,putEntry,installSampleEntries,samplesInstalled,listEntries,removeEntry,listEvents,putEvent,putEvents,removeEvent,updateEvent,resetAppData} from './storage.js';
@@ -467,7 +467,8 @@ async function entryThumbnail(image){
 }
 async function openStoredDiary(id,from){
  await task(async()=>{
-  const entry=await getEntry(id);if(!entry)throw new Error('이 일기는 더 이상 일기장에 없어요.');
+  let entry=await getEntry(id);if(!entry)throw new Error('이 일기는 더 이상 일기장에 없어요.');
+  if(await restoreSamplePictures([entry]))entry=await getEntry(id);
   detailReturn=from;openEntry(entry);
  },'일기를 펼치고 있어요…');
 }
@@ -485,18 +486,24 @@ $('loadSamples').onclick=()=>task(async()=>{
  await installSampleEntries(entries);await renderHistory();
 },'샘플 그림일기를 일기장에 담고 있어요…');
 async function restoreSamplePictures(entries,force=false){
- const missing=entries.filter(entry=>entry.sample&&(force||entry.sampleArtworkVersion!==SAMPLE_ARTWORK_VERSION||!entry.hasImage||!entry.thumbnail));
+ const missing=entries.filter(entry=>{
+  const hasImage=entry.hasImage??Boolean(entry.image);
+  return (entry.sample||entry.sampleIllustrationId)&&(force||entry.sampleArtworkVersion!==SAMPLE_ARTWORK_VERSION||!hasImage||!entry.thumbnail)||
+   entry.imageGenerationSkippedForTest&&!hasImage;
+ });
  if(!missing.length)return false;
- const templates=new Map((await createSampleDiaries(localDate())).map(entry=>[entry.id,entry]));
+ const templates=await createSampleDiaries(localDate());
+ let restoredAny=false;
  for(const entry of missing){
-  const saved=await getEntry(entry.id),sample=templates.get(entry.id);if(!saved?.sample||!sample)continue;
+  const saved=await getEntry(entry.id);if(!saved)continue;
+  const sample=samplePictureTemplate(saved,templates);if(!sample)continue;
   const image=sample.image,thumbnail=await entryThumbnail(image);
   if(!thumbnail)throw new Error('샘플 그림을 불러오지 못했어요. 다시 시도해 주세요.');
-  const restored={...saved,image,imageKind:'ai',thumbnail,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION};
-  delete restored.imageGenerationSkippedForTest;
+  const restored={...saved,image,imageKind:'sample',thumbnail,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION,sampleIllustrationId:sample.id};
   await putEntry(restored);
+  restoredAny=true;
  }
- return true;
+ return restoredAny;
 }
 $('repairSamples').onclick=()=>task(async()=>{
  await restoreSamplePictures(await listEntries(),true);
@@ -507,7 +514,7 @@ async function renderHistory(){
  let entries=await listEntries();
  if(await restoreSamplePictures(entries))entries=await listEntries();
  $('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
- $('repairSamples').hidden=!entries.some(entry=>entry.sample);
+ $('repairSamples').hidden=!entries.some(entry=>entry.sample||entry.sampleIllustrationId);
  if(!entries.length){const card=document.createElement('div');card.className='empty-state';const h=document.createElement('h2');h.textContent='첫 번째 이야기를 기다리고 있어요';const p=document.createElement('p');p.textContent='오늘 드신 음식이나 잠깐의 산책도 좋은 일기가 돼요.';const button=document.createElement('button');button.className='primary';button.textContent='이야기 시작하기';button.onclick=()=>view('home');card.append(h,p,button);$('diaries').append(card);}
  for(const entry of entries){const card=document.createElement('article');card.className='diary-card';
  if(entry.hasImage){const img=document.createElement('img');if(entry.thumbnail)img.src=entry.thumbnail;else{img.dataset.entryId=entry.id;oldCovers.observe(img);}img.alt='AI가 그린 일기 삽화';img.loading='lazy';card.append(img);}else{const cover=document.createElement('div');cover.className='text-cover';cover.textContent='오늘의 이야기';card.append(cover);}

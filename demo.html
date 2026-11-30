@@ -886,15 +886,14 @@ let connection;
 function database(){
  if(!connection)connection=new Promise((resolve,reject)=>{
   if(!globalThis.indexedDB){reject(new Error('이 브라우저에서 저장 기능을 사용할 수 없어요.'));return;}
-  const request=indexedDB.open(DB_NAME,3);
+  const request=indexedDB.open(DB_NAME,4);
   request.onupgradeneeded=()=>{
    const db=request.result;
    for(const name of ['entries','drafts','meta','events'])if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'id'});
-   if(!db.objectStoreNames.contains('entrySummaries')){
-    const summaries=db.createObjectStore('entrySummaries',{keyPath:'id'});
-    const cursor=request.transaction.objectStore('entries').openCursor();
-    cursor.onsuccess=()=>{const item=cursor.result;if(item){summaries.put(entrySummary(item.value));item.continue();}};
-   }
+   const summaries=db.objectStoreNames.contains('entrySummaries')
+    ?request.transaction.objectStore('entrySummaries'):db.createObjectStore('entrySummaries',{keyPath:'id'});
+   const cursor=request.transaction.objectStore('entries').openCursor();
+   cursor.onsuccess=()=>{const item=cursor.result;if(item){summaries.put(entrySummary(item.value));item.continue();}};
   };
   request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();connection=null;};resolve(db);};
   request.onerror=()=>{connection=null;reject(request.error);};
@@ -909,7 +908,7 @@ const getDraft=()=>transact('drafts','readonly',s=>s.get('working'));
 const putDraft=data=>transact('drafts','readwrite',s=>s.put({...data,id:'working'}));
 const removeDraft=()=>transact('drafts','readwrite',s=>s.delete('working'));
 function entrySummary(entry){
- return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,sampleArtworkVersion:entry.sampleArtworkVersion||0,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
+ return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,sampleArtworkVersion:entry.sampleArtworkVersion||0,sampleIllustrationId:entry.sampleIllustrationId||null,imageGenerationSkippedForTest:entry.imageGenerationSkippedForTest===true,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
 }
 const getEntry=id=>transact('entries','readonly',store=>store.get(id));
 async function writeEntries(change){
@@ -1658,7 +1657,7 @@ function renderDiaryDetail(container,entry){
  const title=diaryNode('h1','',entry.title);title.id='detailTitle';title.tabIndex=-1;paper.append(title);
  if(model.image){
   const figure=diaryNode('figure');const image=diaryNode('img');image.src=model.image;image.alt=`${entry.title} · AI로 그린 일기 삽화`;
-  figure.append(image,diaryNode('figcaption','','AI로 그린 그림 · 실제 사진이 아니에요.'));paper.append(figure);
+  figure.append(image,diaryNode('figcaption','',entry.sampleIllustrationId?'같은 예시 이야기의 샘플 삽화':'AI로 그린 그림 · 실제 사진이 아니에요.'));paper.append(figure);
  }
  paper.append(diaryNode('p','diary-body',entry.body));
  const photos=diaryList(entry.photos).map(diaryImageSource).filter(Boolean);
@@ -1750,6 +1749,21 @@ async function sampleIllustration(index){
  const blob=await response.blob();
  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
 }
+
+function samplePictureTemplate(entry,templates){
+ if(entry.sample||entry.sampleIllustrationId)return templates.find(template=>template.id===(entry.sampleIllustrationId||entry.id));
+ if(entry.image||entry.imageGenerationSkippedForTest!==true)return;
+ const record=entry.sceneRecord;
+ if(!record?.confirmed||record.id!==entry.experiences?.selectedEventId)return;
+ const turns=entry.conversation?.turns||[],quotes=record.sourceEvidence?.quotes||[];
+ return templates.find(template=>{
+  const opening=template.conversation.turns.find(turn=>turn.phase==='today_story')?.answer;
+  const selectedQuotes=template.sceneRecord.sourceEvidence?.quotes||[];
+  return opening&&turns.some(turn=>turn.phase==='today_story'&&turn.answer===opening)&&selectedQuotes.length>0&&
+   selectedQuotes.every(quote=>quotes.some(saved=>typeof saved==='string'&&saved.includes(quote)));
+ });
+}
+
 async function createSampleDiaries(today){
  return Promise.all(sampleStories.map(async(story,i)=>{
   const id='sample-diary-'+String(i+1).padStart(2,'0');
@@ -2235,7 +2249,8 @@ async function entryThumbnail(image){
 }
 async function openStoredDiary(id,from){
  await task(async()=>{
-  const entry=await getEntry(id);if(!entry)throw new Error('이 일기는 더 이상 일기장에 없어요.');
+  let entry=await getEntry(id);if(!entry)throw new Error('이 일기는 더 이상 일기장에 없어요.');
+  if(await restoreSamplePictures([entry]))entry=await getEntry(id);
   detailReturn=from;openEntry(entry);
  },'일기를 펼치고 있어요…');
 }
@@ -2253,18 +2268,24 @@ $('loadSamples').onclick=()=>task(async()=>{
  await installSampleEntries(entries);await renderHistory();
 },'샘플 그림일기를 일기장에 담고 있어요…');
 async function restoreSamplePictures(entries,force=false){
- const missing=entries.filter(entry=>entry.sample&&(force||entry.sampleArtworkVersion!==SAMPLE_ARTWORK_VERSION||!entry.hasImage||!entry.thumbnail));
+ const missing=entries.filter(entry=>{
+  const hasImage=entry.hasImage??Boolean(entry.image);
+  return (entry.sample||entry.sampleIllustrationId)&&(force||entry.sampleArtworkVersion!==SAMPLE_ARTWORK_VERSION||!hasImage||!entry.thumbnail)||
+   entry.imageGenerationSkippedForTest&&!hasImage;
+ });
  if(!missing.length)return false;
- const templates=new Map((await createSampleDiaries(localDate())).map(entry=>[entry.id,entry]));
+ const templates=await createSampleDiaries(localDate());
+ let restoredAny=false;
  for(const entry of missing){
-  const saved=await getEntry(entry.id),sample=templates.get(entry.id);if(!saved?.sample||!sample)continue;
+  const saved=await getEntry(entry.id);if(!saved)continue;
+  const sample=samplePictureTemplate(saved,templates);if(!sample)continue;
   const image=sample.image,thumbnail=await entryThumbnail(image);
   if(!thumbnail)throw new Error('샘플 그림을 불러오지 못했어요. 다시 시도해 주세요.');
-  const restored={...saved,image,imageKind:'ai',thumbnail,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION};
-  delete restored.imageGenerationSkippedForTest;
+  const restored={...saved,image,imageKind:'sample',thumbnail,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION,sampleIllustrationId:sample.id};
   await putEntry(restored);
+  restoredAny=true;
  }
- return true;
+ return restoredAny;
 }
 $('repairSamples').onclick=()=>task(async()=>{
  await restoreSamplePictures(await listEntries(),true);
@@ -2275,7 +2296,7 @@ async function renderHistory(){
  let entries=await listEntries();
  if(await restoreSamplePictures(entries))entries=await listEntries();
  $('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
- $('repairSamples').hidden=!entries.some(entry=>entry.sample);
+ $('repairSamples').hidden=!entries.some(entry=>entry.sample||entry.sampleIllustrationId);
  if(!entries.length){const card=document.createElement('div');card.className='empty-state';const h=document.createElement('h2');h.textContent='첫 번째 이야기를 기다리고 있어요';const p=document.createElement('p');p.textContent='오늘 드신 음식이나 잠깐의 산책도 좋은 일기가 돼요.';const button=document.createElement('button');button.className='primary';button.textContent='이야기 시작하기';button.onclick=()=>view('home');card.append(h,p,button);$('diaries').append(card);}
  for(const entry of entries){const card=document.createElement('article');card.className='diary-card';
  if(entry.hasImage){const img=document.createElement('img');if(entry.thumbnail)img.src=entry.thumbnail;else{img.dataset.entryId=entry.id;oldCovers.observe(img);}img.alt='AI가 그린 일기 삽화';img.loading='lazy';card.append(img);}else{const cover=document.createElement('div');cover.className='text-cover';cover.textContent='오늘의 이야기';card.append(cover);}

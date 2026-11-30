@@ -74,7 +74,7 @@ export function renderDiaryDetail(container,entry){
  const title=diaryNode('h1','',entry.title);title.id='detailTitle';title.tabIndex=-1;paper.append(title);
  if(model.image){
   const figure=diaryNode('figure');const image=diaryNode('img');image.src=model.image;image.alt=`${entry.title} · AI로 그린 일기 삽화`;
-  figure.append(image,diaryNode('figcaption','','AI로 그린 그림 · 실제 사진이 아니에요.'));paper.append(figure);
+  figure.append(image,diaryNode('figcaption','',entry.sampleIllustrationId?'같은 예시 이야기의 샘플 삽화':'AI로 그린 그림 · 실제 사진이 아니에요.'));paper.append(figure);
  }
  paper.append(diaryNode('p','diary-body',entry.body));
  const photos=diaryList(entry.photos).map(diaryImageSource).filter(Boolean);

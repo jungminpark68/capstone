@@ -22,6 +22,21 @@ async function sampleIllustration(index){
  const blob=await response.blob();
  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
 }
+
+export function samplePictureTemplate(entry,templates){
+ if(entry.sample||entry.sampleIllustrationId)return templates.find(template=>template.id===(entry.sampleIllustrationId||entry.id));
+ if(entry.image||entry.imageGenerationSkippedForTest!==true)return;
+ const record=entry.sceneRecord;
+ if(!record?.confirmed||record.id!==entry.experiences?.selectedEventId)return;
+ const turns=entry.conversation?.turns||[],quotes=record.sourceEvidence?.quotes||[];
+ return templates.find(template=>{
+  const opening=template.conversation.turns.find(turn=>turn.phase==='today_story')?.answer;
+  const selectedQuotes=template.sceneRecord.sourceEvidence?.quotes||[];
+  return opening&&turns.some(turn=>turn.phase==='today_story'&&turn.answer===opening)&&selectedQuotes.length>0&&
+   selectedQuotes.every(quote=>quotes.some(saved=>typeof saved==='string'&&saved.includes(quote)));
+ });
+}
+
 export async function createSampleDiaries(today){
  return Promise.all(sampleStories.map(async(story,i)=>{
   const id='sample-diary-'+String(i+1).padStart(2,'0');
