@@ -26,7 +26,7 @@ export const getDraft=()=>transact('drafts','readonly',s=>s.get('working'));
 export const putDraft=data=>transact('drafts','readwrite',s=>s.put({...data,id:'working'}));
 export const removeDraft=()=>transact('drafts','readwrite',s=>s.delete('working'));
 function entrySummary(entry){
- return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
+ return {id:entry.id,date:entry.date,title:entry.title,body:(entry.body||'').slice(0,160),savedAt:entry.savedAt||'',sample:entry.sample===true,sampleArtworkVersion:entry.sampleArtworkVersion||0,hasImage:Boolean(entry.image),thumbnail:entry.thumbnail||''};
 }
 export const getEntry=id=>transact('entries','readonly',store=>store.get(id));
 async function writeEntries(change){

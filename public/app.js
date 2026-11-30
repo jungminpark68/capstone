@@ -1,4 +1,4 @@
-import {createSampleDiaries} from './sample-diaries.js';
+import {createSampleDiaries,SAMPLE_ARTWORK_VERSION} from './sample-diaries.js';
 import {calendarEvent,nextDate,localPlans,experienceTurns,validDate,monthDays,shiftMonth,planCandidate,futurePlanText} from './calendar.js';
 import {localReply} from './conversation.js';
 import {getDraft,putDraft,removeDraft,getEntry,putEntry,installSampleEntries,samplesInstalled,listEntries,removeEntry,listEvents,putEvent,putEvents,removeEvent,updateEvent,resetAppData} from './storage.js';
@@ -484,19 +484,29 @@ $('loadSamples').onclick=()=>task(async()=>{
  for(const entry of entries)entry.thumbnail=await entryThumbnail(entry.image);
  await installSampleEntries(entries);await renderHistory();
 },'샘플 그림일기를 일기장에 담고 있어요…');
-$('repairSamples').onclick=()=>task(async()=>{
- for(const sample of await createSampleDiaries(localDate())){
-  const saved=await getEntry(sample.id);if(!saved?.sample)continue;
-  const image=diaryImageSource(saved.image)||sample.image;
-  const restored={...saved,image,imageKind:'ai',thumbnail:await entryThumbnail(image)};
+async function restoreSamplePictures(entries,force=false){
+ const missing=entries.filter(entry=>entry.sample&&(force||entry.sampleArtworkVersion!==SAMPLE_ARTWORK_VERSION||!entry.hasImage||!entry.thumbnail));
+ if(!missing.length)return false;
+ const templates=new Map((await createSampleDiaries(localDate())).map(entry=>[entry.id,entry]));
+ for(const entry of missing){
+  const saved=await getEntry(entry.id),sample=templates.get(entry.id);if(!saved?.sample||!sample)continue;
+  const image=sample.image,thumbnail=await entryThumbnail(image);
+  if(!thumbnail)throw new Error('샘플 그림을 불러오지 못했어요. 다시 시도해 주세요.');
+  const restored={...saved,image,imageKind:'ai',thumbnail,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION};
   delete restored.imageGenerationSkippedForTest;
   await putEntry(restored);
  }
+ return true;
+}
+$('repairSamples').onclick=()=>task(async()=>{
+ await restoreSamplePictures(await listEntries(),true);
  await renderHistory();
 },'샘플 그림을 다시 불러오고 있어요…');
 async function renderHistory(){
  oldCovers.disconnect();
- const entries=await listEntries();$('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
+ let entries=await listEntries();
+ if(await restoreSamplePictures(entries))entries=await listEntries();
+ $('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
  $('repairSamples').hidden=!entries.some(entry=>entry.sample);
  if(!entries.length){const card=document.createElement('div');card.className='empty-state';const h=document.createElement('h2');h.textContent='첫 번째 이야기를 기다리고 있어요';const p=document.createElement('p');p.textContent='오늘 드신 음식이나 잠깐의 산책도 좋은 일기가 돼요.';const button=document.createElement('button');button.className='primary';button.textContent='이야기 시작하기';button.onclick=()=>view('home');card.append(h,p,button);$('diaries').append(card);}
  for(const entry of entries){const card=document.createElement('article');card.className='diary-card';

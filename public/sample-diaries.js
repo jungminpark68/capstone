@@ -2,6 +2,8 @@ import {nextDate} from './calendar.js';
 import {newSession,makeEntry} from './state.js';
 import {localExperienceEvents,createExperienceBundle,chooseExperience,composeExperienceScene} from './experience-flow.js';
 
+export const SAMPLE_ARTWORK_VERSION=1;
+
 const sampleStories=[{"title": "손녀가 혼자 출발한 날", "body": "오후에 손녀와 호수공원에 갔다. 손녀가 혼자 자전거를 타고 출발했다. 나는 벤치에 앉아 손뼉을 치며 응원했다. 정말 뿌듯하고 행복했다.", "selected": 1, "rating": 5, "actions": ["벤치에 앉아 손뼉을 치며 응원했다", "혼자 자전거를 탔다"], "objects": ["자전거", "벤치"], "emotion": "정말 뿌듯하고 행복했어요.", "cue": "손녀가 도움 없이 처음 출발한 순간", "opening": "오전에는 혼자 병원에서 진료를 받았어요. 오후에는 손녀와 호수공원에 갔어요. 손녀가 처음 혼자 자전거를 탔고, 나는 벤치에 앉아 손뼉을 치며 응원했어요. 손녀가 자전거 탄 일을 그림일기로 남기고 싶어요."},
 {"title": "아들의 손을 잡고 배운 수영", "body": "스포츠센터에서 아들에게 수영을 배웠다. 아들이 내 손을 잡아줘서 물에 뜨는 연습을 했다. 손을 놓은 뒤에도 잠깐 물에 떠 있었다.", "selected": 1, "rating": 5, "actions": ["물에 뜨는 연습을 했다", "내 손을 잡아줬다"], "objects": ["수영 보조용품"], "emotion": "처음에는 무서웠지만 성공하니까 뿌듯했어요.", "cue": "아들이 손을 놓아도 잠깐 물에 떠 있었다", "opening": "오전에는 딸과 공원에서 산책했어요. 오후에는 아들과 스포츠센터에서 수영을 배웠어요. 나는 물에 뜨는 연습을 했고, 아들이 내 손을 잡아줬어요. 수영한 일을 남기고 싶어요."},
 {"title": "국수 한 그릇과 친구 이야기", "body": "점심에 식당에서 친구와 국수를 먹었다. 친구는 손주 근황을 들려줬고 나는 그 이야기를 들었다. 오랜만에 만나 반갑고 즐거웠다.", "selected": 1, "rating": 4, "actions": ["국수를 먹으며 친구 이야기를 들었다", "손주 근황을 들려줬다"], "objects": ["국수"], "emotion": "오랜만에 만나서 반갑고 즐거웠어요.", "cue": "", "opening": "아침에는 혼자 시장에서 장을 봤어요. 점심에는 친구와 식당에서 국수를 먹고 이야기를 나눴어요. 저녁에는 집에서 남편과 텔레비전을 봤어요. 친구와 국수 먹은 일을 남기고 싶어요."},
@@ -40,6 +42,8 @@ export async function createSampleDiaries(today){
   state.experienceBundle.importance={eventId:event.id,value:story.rating,status:story.rating===null?'skipped':'provided'};
   state.draft={title:story.title,body:story.body,scene:event.scene};
   state.image=await sampleIllustration(i);state.imageScene=event.scene;state.imageEventId=event.id;
-  return {...makeEntry(state,id),sample:true};
+  const entry=makeEntry(state,id);
+  if(!entry.image)throw new Error(story.title+'의 샘플 그림을 연결하지 못했어요. 다시 시도해 주세요.');
+  return {...entry,sample:true,sampleArtworkVersion:SAMPLE_ARTWORK_VERSION};
  }));
 }
