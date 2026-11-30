@@ -81,3 +81,53 @@ export function diaryEventsFileName(value){
  const id=value.diaryId.replace(/[^a-zA-Z0-9가-힣_-]/g,'_').slice(0,100);
  return '기억잇다_사건_'+(value.experienceDate||'날짜미상')+'_'+id+'.json';
 }
+
+export function createDiaryEventsExports(entries){
+ if(!Array.isArray(entries)||!entries.length)throw new Error('일기장에 저장한 그림일기가 없어요.');
+ const ids=new Set();
+ return entries.map(entry=>{
+  try{
+   const value=createDiaryEventsExport(entry);
+   if(ids.has(value.diaryId))throw new Error('같은 일기 ID가 중복되어 있어요.');
+   ids.add(value.diaryId);return value;
+  }catch(error){throw new Error((entry?.title||entry?.id||'일기')+' · '+error.message);}
+ });
+}
+
+const zipCrcTable=Uint32Array.from({length:256},(_,index)=>{
+ let value=index;
+ for(let bit=0;bit<8;bit++)value=(value&1)?0xedb88320^(value>>>1):value>>>1;
+ return value>>>0;
+});
+function zipCrc(bytes){
+ let value=0xffffffff;
+ for(const byte of bytes)value=zipCrcTable[(value^byte)&255]^(value>>>8);
+ return (value^0xffffffff)>>>0;
+}
+
+export function createDiaryEventsZip(entries){
+ const values=createDiaryEventsExports(entries);
+ if(values.length>65535)throw new Error('ZIP 한 파일에는 일기를 65,535개까지 담을 수 있어요.');
+ const encoder=new TextEncoder(),local=[],central=[];
+ let offset=0,centralSize=0;
+ for(const [index,value] of values.entries()){
+  const filename=String(index+1).padStart(4,'0')+'_'+diaryEventsFileName(value);
+  const name=encoder.encode(filename),body=encoder.encode(JSON.stringify(value,null,2));
+  // ZIP stores each JSON as UTF-8. Checksums let standard archive tools verify it.
+  const crc=zipCrc(body),header=new Uint8Array(30+name.length),record=new Uint8Array(46+name.length);
+  const h=new DataView(header.buffer),c=new DataView(record.buffer);
+  h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);
+  h.setUint16(12,33,true);h.setUint32(14,crc,true);h.setUint32(18,body.length,true);
+  h.setUint32(22,body.length,true);h.setUint16(26,name.length,true);header.set(name,30);
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);
+  c.setUint16(8,0x0800,true);c.setUint16(14,33,true);c.setUint32(16,crc,true);
+  c.setUint32(20,body.length,true);c.setUint32(24,body.length,true);c.setUint16(28,name.length,true);
+  c.setUint32(42,offset,true);record.set(name,46);
+  local.push(header,body);central.push(record);offset+=header.length+body.length;centralSize+=record.length;
+  if(offset+centralSize+22>0xffffffff)throw new Error('내보낼 JSON이 ZIP 한 파일에 담기에는 너무 커요.');
+ }
+ const ending=new Uint8Array(22),end=new DataView(ending.buffer);
+ end.setUint32(0,0x06054b50,true);end.setUint16(8,values.length,true);end.setUint16(10,values.length,true);
+ end.setUint32(12,centralSize,true);end.setUint32(16,offset,true);
+ return new Blob([...local,...central,ending],{type:'application/zip'});
+}

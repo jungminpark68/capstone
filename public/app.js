@@ -6,7 +6,7 @@ import {localDate,readableDate,requiresDiaryPhoto,diaryPhotos,newSession,current
 import {mountSceneForm} from './scene-form.js';
 import {localExperienceEvents,createExperienceBundle,chooseExperience,collectionQuestion,applyCollectionAnswer,composeExperienceScene,selectedDiaryText,applyExperiencePreference,reconcileExperienceContext} from './experience-flow.js';
 import {renderDiaryDetail,diaryImageSource} from './diary-view.js';
-import {createDiaryEventsExport,diaryEventsFileName} from './diary-export.js';
+import {createDiaryEventsExport,createDiaryEventsExports,createDiaryEventsZip,diaryEventsFileName} from './diary-export.js';
 import {diaryCheckRequest,diaryCheckPrediction,currentDiaryCheck,renderDiaryCheck} from './diary-verification.js';
 const STANDALONE=false;
 if(STANDALONE)document.querySelectorAll('a[href="/verification"]').forEach(link=>link.href='verification-demo.html');
@@ -376,7 +376,8 @@ async function runDiaryCheck({automatic=false}={}){
 }
 $('runDiaryVerification').onclick=()=>runDiaryCheck();
 $('skipDiaryVerification').onclick=()=>{checkAbort?.abort();checkAbort=null;const check=currentDiaryCheck(state);if(check)state.imageVerification={status:'not_run',imageId:check.imageId,recordId:check.recordId,message:'그림 확인은 나중에 하기로 했어요.'};paintDiaryCheck();scheduleSave();};
-function downloadCheckFile(name,value){const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function downloadDiaryFile(name,blob){const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function downloadCheckFile(name,value){downloadDiaryFile(name,new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));}
 $('exportKaggleRequest').onclick=async()=>{
  if(!state||!currentImage(state))return;
  try{const item=await diaryCheckRequest({image:currentImage(state),generation:state.imageGeneration,sceneRecord:state.sceneRecord});downloadCheckFile(`기억잇다_Kaggle_판정요청_${state.date}.json`,{schemaVersion:1,kind:'memory_connect_verification_requests',items:[item]});$('diaryVerifierNotice').textContent='이 파일을 Kaggle 판정 노트북의 입력 자료로 연결해 주세요. 사람 정답은 포함하지 않았어요.';}
@@ -441,6 +442,16 @@ function paintEventsExport(prefix,entry){
 function downloadEvents(entry){const value=createDiaryEventsExport(entry);downloadCheckFile(diaryEventsFileName(value),value);}
 $('exportResult').onclick=async()=>{if(!ratingReady())return;try{const entry=entryForExport();await persist();downloadEvents(entry);}catch(error){notify(error.message,true);}};
 $('exportSaved').onclick=()=>{try{downloadEvents(selectedEntry);}catch(error){notify(error.message,true);}};
+function downloadAllEvents(zip){
+ return task(async()=>{
+  const entries=await Promise.all((await listEntries()).map(entry=>getEntry(entry.id)));
+  const name='기억잇다_매칭용_전체_'+localDate();
+  if(zip)downloadDiaryFile(name+'.zip',createDiaryEventsZip(entries));
+  else downloadCheckFile(name+'.json',createDiaryEventsExports(entries));
+ },'저장한 일기의 JSON을 모으고 있어요…');
+}
+$('exportAllJson').onclick=()=>downloadAllEvents(false);
+$('exportAllZip').onclick=()=>downloadAllEvents(true);
 function downloadBackup(entry){downloadCheckFile(`기억잇다_전체원본백업_${entry.date}_${entry.id}.json`,entry);}
 $('backupResult').onclick=async()=>{try{const entry=entryForExport();await persist();downloadBackup(entry);}catch(error){notify(error.message,true);}};
 $('backupSaved').onclick=()=>{try{downloadBackup(selectedEntry);}catch(error){notify(error.message,true);}};
@@ -473,9 +484,20 @@ $('loadSamples').onclick=()=>task(async()=>{
  for(const entry of entries)entry.thumbnail=await entryThumbnail(entry.image);
  await installSampleEntries(entries);await renderHistory();
 },'샘플 그림일기를 일기장에 담고 있어요…');
+$('repairSamples').onclick=()=>task(async()=>{
+ for(const sample of await createSampleDiaries(localDate())){
+  const saved=await getEntry(sample.id);if(!saved?.sample)continue;
+  const image=diaryImageSource(saved.image)||sample.image;
+  const restored={...saved,image,imageKind:'ai',thumbnail:await entryThumbnail(image)};
+  delete restored.imageGenerationSkippedForTest;
+  await putEntry(restored);
+ }
+ await renderHistory();
+},'샘플 그림을 다시 불러오고 있어요…');
 async function renderHistory(){
  oldCovers.disconnect();
  const entries=await listEntries();$('diaries').replaceChildren();$('loadSamples').hidden=Boolean(await samplesInstalled());
+ $('repairSamples').hidden=!entries.some(entry=>entry.sample);
  if(!entries.length){const card=document.createElement('div');card.className='empty-state';const h=document.createElement('h2');h.textContent='첫 번째 이야기를 기다리고 있어요';const p=document.createElement('p');p.textContent='오늘 드신 음식이나 잠깐의 산책도 좋은 일기가 돼요.';const button=document.createElement('button');button.className='primary';button.textContent='이야기 시작하기';button.onclick=()=>view('home');card.append(h,p,button);$('diaries').append(card);}
  for(const entry of entries){const card=document.createElement('article');card.className='diary-card';
  if(entry.hasImage){const img=document.createElement('img');if(entry.thumbnail)img.src=entry.thumbnail;else{img.dataset.entryId=entry.id;oldCovers.observe(img);}img.alt='AI가 그린 일기 삽화';img.loading='lazy';card.append(img);}else{const cover=document.createElement('div');cover.className='text-cover';cover.textContent='오늘의 이야기';card.append(cover);}
